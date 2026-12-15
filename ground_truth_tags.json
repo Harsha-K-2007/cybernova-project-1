@@ -1,0 +1,13 @@
+{
+  "branches.branch_id": "NONE", "branches.branch_name": "NONE", "branches.city": "NONE", "branches.ifsc": "NONE", "branches.manager_phone": "PII_LOW",
+  "employees.emp_id": "NONE", "employees.name": "PII_LOW", "employees.role": "NONE", "employees.email": "PII_LOW", "employees.branch_id": "NONE",
+  "customers.customer_id": "NONE", "customers.name": "PII_LOW", "customers.email": "PII_LOW", "customers.phone": "PII_LOW", "customers.dob": "PII_LOW",
+  "customers.address": "PII_LOW", "customers.city": "NONE", "customers.pan": "PII_HIGH", "customers.aadhaar": "PII_HIGH", "customers.branch_id": "NONE", "customers.created_on": "NONE",
+  "accounts.account_id": "NONE", "accounts.customer_id": "NONE", "accounts.account_no": "PII_HIGH", "accounts.account_type": "NONE", "accounts.balance": "FINANCIAL_CONFIDENTIAL", "accounts.opened_on": "NONE", "accounts.status": "NONE",
+  "cards.card_id": "NONE", "cards.account_id": "NONE", "cards.card_no": "PII_HIGH", "cards.expiry": "PII_LOW", "cards.card_type": "NONE", "cards.status": "NONE",
+  "transactions.txn_id": "NONE", "transactions.account_id": "NONE", "transactions.txn_date": "NONE", "transactions.amount": "FINANCIAL_CONFIDENTIAL", "transactions.txn_type": "NONE",
+  "transactions.merchant": "NONE", "transactions.channel": "NONE", "transactions.reference_no": "NONE", "transactions.status": "NONE",
+  "loans.loan_id": "NONE", "loans.customer_id": "NONE", "loans.loan_type": "NONE", "loans.principal": "FINANCIAL_CONFIDENTIAL", "loans.outstanding": "FINANCIAL_CONFIDENTIAL", "loans.interest_rate": "NONE", "loans.status": "NONE",
+  "beneficiaries.beneficiary_id": "NONE", "beneficiaries.customer_id": "NONE", "beneficiaries.beneficiary_name": "PII_LOW", "beneficiaries.beneficiary_account_no": "PII_HIGH", "beneficiaries.ifsc": "NONE",
+  "support_tickets.ticket_id": "NONE", "support_tickets.customer_id": "NONE", "support_tickets.agent_id": "NONE", "support_tickets.subject": "NONE", "support_tickets.notes": "PII_HIGH", "support_tickets.status": "NONE", "support_tickets.created_at": "NONE"
+}
