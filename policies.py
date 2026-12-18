@@ -55,10 +55,12 @@ POLICIES = {
         "INTERNAL": "SHOW"
     },
 
-    # Admin: identifiers masked, contact details and money visible.
+    # Admin: same sensitivity rules as the manager. The three columns an admin needs to verify a
+    # customer (card number, Aadhaar, phone) are opened by COLUMN_OVERRIDES below, not by level,
+    # because PAN sits at the same level and stays masked.
     "admin": {
         "PII_HIGH": "PARTIAL",
-        "PII": "SHOW",
+        "PII": "PARTIAL",
         "FINANCIAL_CONFIDENTIAL": "SHOW",
         "INTERNAL": "SHOW"
     },
@@ -70,6 +72,22 @@ POLICIES = {
         "INTERNAL": "SHOW"
     }
 }
+
+
+# Columns a role reads in full whatever their sensitivity level. Everything not listed here
+# follows POLICIES above, so an admin sees exactly what a manager sees apart from these three.
+COLUMN_OVERRIDES = {
+    "admin": {
+        "card_no": "SHOW",
+        "aadhaar": "SHOW",
+        "phone": "SHOW"
+    }
+}
+
+
+def get_column_overrides(role):
+    """Per-column exceptions for a role, as {column: action}. Empty for most roles."""
+    return dict(COLUMN_OVERRIDES.get(str(role).lower(), {}))
 
 
 def get_policy(role):

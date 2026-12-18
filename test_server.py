@@ -78,12 +78,52 @@ class Tests(unittest.TestCase):
         self.assertNotIn(d["phone"][:5], ("70166",))
         self.assertTrue(d["phone"].startswith("******"))
 
-    def test_admin_sees_phone_but_not_card(self):
-        c = client(*ADMIN)
-        d = c.get("/api/staff/customers?q=ravi").get_json()["rows"][0]
-        self.assertEqual(len(d["phone"]), 10)
-        self.assertNotIn("*", d["phone"])
-        self.assertEqual(d["card_no"], "****-****-****-1111")
+    def test_admin_sees_card_aadhaar_and_phone_in_full_but_not_pan(self):
+        d = client(*ADMIN).get("/api/staff/customers?q=ravi").get_json()["rows"][0]
+        for col in ("phone", "card_no", "aadhaar"):
+            self.assertNotIn("*", d[col], col)
+        self.assertIn("*", d["pan"])               # same level as the card, still masked
+        self.assertIn("*", d["account_no"])
+
+    def test_manager_sees_none_of_those_in_full(self):
+        d = client(*MANAGERS_FIRST).get("/api/staff/customers?q=ravi").get_json()["rows"][0]
+        for col in ("phone", "card_no", "aadhaar", "pan", "account_no"):
+            self.assertIn("*", d[col], col)
+
+    def test_profile_page_masks_by_the_viewers_role(self):
+        a = client(*ADMIN).get("/api/staff/customer/1").get_json()
+        m = client(*MANAGERS_FIRST).get("/api/staff/customer/1").get_json()
+        self.assertEqual(a["customer_ref"], "CN-1001")
+        self.assertEqual(a["info"]["name"], m["info"]["name"])          # name is visible to both
+        for col in ("card_no", "aadhaar", "phone"):
+            self.assertNotIn("*", a["info"][col], col)                 # the admin's three
+            self.assertIn("*", m["info"][col], col)
+        for col in ("pan", "account_no", "email", "dob", "address"):    # the rest, same for both
+            self.assertIn("*", a["info"][col], col)
+            self.assertIn("*", m["info"][col], col)
+        self.assertEqual(a["closing_balance"], m["closing_balance"])    # money is open to staff
+        self.assertTrue(a["transactions"])
+
+    def test_profile_is_staff_only_and_checks_the_customer_exists(self):
+        self.assertEqual(server.app.test_client().get("/api/staff/customer/1").status_code, 401)
+        u = client("user01", USERS["user01"])
+        self.assertEqual(u.get("/api/staff/customer/2").status_code, 403)   # cannot read others
+        self.assertEqual(u.get("/customer/CN-1002").status_code, 302)       # sent back to their own
+        self.assertEqual(client(*ADMIN).get("/api/staff/customer/9999").status_code, 404)
+        self.assertEqual(client(*MANAGERS_FIRST).get("/customer/CN-1001").status_code, 200)
+
+    def test_admin_may_sort_on_a_column_its_policy_opens_by_name(self):
+        # Leak Guard and the masking policy must agree: phone is open to the admin by name,
+        # so ordering on it is allowed for the admin and refused for the manager.
+        import leakguard
+        sql = "SELECT c.name, c.phone FROM customers c ORDER BY c.phone"
+        leakguard.check(sql, "admin", server.COLTAGS)
+        with self.assertRaises(leakguard.LeakGuardError):
+            leakguard.check(sql, "manager", server.COLTAGS)
+        for role in ("admin", "manager"):           # PAN is masked for both, so never sortable
+            with self.assertRaises(leakguard.LeakGuardError):
+                leakguard.check("SELECT c.name FROM customers c ORDER BY c.pan", role,
+                                server.COLTAGS)
 
     def test_search_and_injection(self):
         c = client("manager02", MANAGERS["manager02"])
@@ -201,10 +241,16 @@ class Tests(unittest.TestCase):
                 leakguard.check(sql, "manager", server.COLTAGS)
 
     def test_leakguard_only_restricts_what_the_role_cannot_see(self):
-        # admin sees phone in full, so filtering on it is fine; card is still masked for admin
-        leakguard.check("SELECT name FROM customers WHERE phone LIKE '9%'", "admin", server.COLTAGS)
+        # the admin reads phone, card and Aadhaar in full, so filtering on them is fine.
+        # PAN sits at the same level as the card but is not opened, so it stays refused.
+        for col in ("phone", "card_no", "aadhaar"):
+            leakguard.check(f"SELECT name FROM customers WHERE {col} LIKE 'x%'", "admin",
+                            server.COLTAGS)
         with self.assertRaises(leakguard.LeakGuardError):
-            leakguard.check("SELECT name FROM customers WHERE card_no LIKE '4%'", "admin", server.COLTAGS)
+            leakguard.check("SELECT name FROM customers WHERE pan LIKE 'A%'", "admin", server.COLTAGS)
+        with self.assertRaises(leakguard.LeakGuardError):   # and all three for the manager
+            leakguard.check("SELECT name FROM customers WHERE card_no LIKE '4%'", "manager",
+                            server.COLTAGS)
         # a literal that merely contains a column name is not a column
         leakguard.check("SELECT name FROM customers WHERE name = 'aadhaar'", "manager", server.COLTAGS)
 

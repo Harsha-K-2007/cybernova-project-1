@@ -183,6 +183,18 @@ def console_page():
     return send_from_directory(WEB, "console.html")
 
 
+@app.get("/customer/<path:ref>")
+def customer_page(ref):
+    """One customer's record, as staff see it. The reference in the URL is only a hint for the
+    page; the API call behind it re-checks the role and masks the fields again."""
+    u = me()
+    if not u:
+        return redirect("/")
+    if u["role"] == "user":
+        return redirect("/statement")
+    return send_from_directory(WEB, "profile.html")
+
+
 @app.get("/statement")
 def statement_page():
     u = me()
@@ -357,6 +369,7 @@ def staff_customers(u):
         leakguard.check(sql, view, COLTAGS)
         cols, rows = db.run_query(sql, params)
         policy = policies.get_policy(view)
+        overrides = policies.get_column_overrides(view)
         out, masked = [], set()
         frozen = accounts.frozen_ids()
         debt = {}
@@ -365,7 +378,7 @@ def staff_customers(u):
             debt = {cid: round(total, 2) for cid, total in drows}
         for row in rows:
             raw = dict(zip(cols, row))
-            m = masking.mask_row(raw, view, COLTAGS, policy)
+            m = masking.mask_row(raw, view, COLTAGS, policy, overrides)
             for c in raw:
                 if c in COLTAGS and m[c] != raw[c]:
                     masked.add(f"{COL_TABLE[c]}.{c}")
@@ -382,6 +395,61 @@ def staff_customers(u):
     except Exception as e:                                   # never show raw errors to the browser
         log(u, sql, status="error", reason=str(e))
         return jsonify(error="The query failed."), 500
+
+
+@app.get("/api/staff/customer/<int:cid>")
+@staff()
+def staff_customer(u, cid):
+    """One customer's full record for a manager or an admin, masked by their role. The customer
+    is chosen by the URL, never by a query the browser sends, and every read is audited."""
+    view = u["view"]
+    sql_info = ("SELECT c.name, c.email, c.phone, c.dob, c.address, c.city, c.pan, c.aadhaar, "
+                "c.created_on, b.branch_name, b.ifsc, a.account_no, a.account_type, "
+                "a.balance, a.opened_on, a.status, k.card_no, k.expiry, k.card_type "
+                "FROM customers c JOIN accounts a ON a.customer_id = c.customer_id "
+                "JOIN branches b ON b.branch_id = c.branch_id "
+                "LEFT JOIN cards k ON k.account_id = a.account_id WHERE c.customer_id = ?")
+    sql_txn = ("SELECT t.txn_date, t.merchant, t.channel, t.txn_type, t.amount, t.reference_no, "
+               "t.status FROM transactions t JOIN accounts a ON a.account_id = t.account_id "
+               "WHERE a.customer_id = ? ORDER BY t.txn_date, t.txn_id")
+    sql_loans = ("SELECT loan_type, principal, outstanding, interest_rate, status FROM loans "
+                 "WHERE customer_id = ?")
+    try:
+        c, rows = db.run_query(sql_info, (cid,))
+        if not rows:
+            log(u, sql_info, status="blocked", reason="no such customer")
+            return jsonify(error="No such customer."), 404
+        raw = dict(zip(c, rows[0]))
+        c, rows = db.run_query(sql_txn, (cid,))
+        txns = [dict(zip(c, r)) for r in rows]
+        c, rows = db.run_query(sql_loans, (cid,))
+        loans = [dict(zip(c, r)) for r in rows]
+    except Exception as e:
+        log(u, sql_info, status="error", reason=str(e))
+        return jsonify(error="That customer record could not be loaded."), 500
+
+    # running balance, worked backwards from today's balance, before anything is masked
+    delta = sum(t["amount"] if t["txn_type"] == "credit" else -t["amount"] for t in txns)
+    opening = round(raw["balance"] - delta, 2)
+    run = opening
+    for t in txns:
+        run += t["amount"] if t["txn_type"] == "credit" else -t["amount"]
+        t["balance_after"] = round(run, 2)
+
+    policy = policies.get_policy(view)
+    overrides = policies.get_column_overrides(view)
+    info = masking.mask_row(raw, view, COLTAGS, policy, overrides)
+    masked = sorted(f"{COL_TABLE[k]}.{k}" for k in raw
+                    if k in COLTAGS and info[k] != raw[k])
+    log(u, sql_info, masked)
+    log(u, sql_txn)
+    return jsonify(customer_ref=display_id(cid), view=view, info=info, transactions=txns,
+                   loans=loans, masked=masked, frozen=accounts.is_frozen(cid),
+                   opening_balance=opening, closing_balance=raw["balance"],
+                   total_credits=round(sum(t["amount"] for t in txns if t["txn_type"] == "credit"), 2),
+                   total_debits=round(sum(t["amount"] for t in txns if t["txn_type"] == "debit"), 2),
+                   period_from=txns[0]["txn_date"][:10] if txns else None,
+                   period_to=txns[-1]["txn_date"][:10] if txns else None)
 
 
 @app.get("/api/staff/audit")
@@ -401,7 +469,8 @@ def staff_policies(u):
         tag = COLTAGS[col]
         cells = {"user": "Own data only"}
         for r in ("manager", "admin"):
-            cells[r] = ACTION_LABEL[policies.get_action(r, tag["level"])]
+            over = policies.get_column_overrides(r).get(col)
+            cells[r] = ACTION_LABEL[over or policies.get_action(r, tag["level"])]
         rows.append({"field": label, "type": tag["type"], "level": tag["level"],
                      "reason": tag["reason"], **cells})
     return jsonify(roles=roles, rows=rows)

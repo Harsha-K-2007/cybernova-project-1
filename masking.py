@@ -118,8 +118,11 @@ def find_tag(column, tags):
 
 
 # Apply masking based on role and policy
-def mask_row(row, role, tags, policy):
+def mask_row(row, role, tags, policy, overrides=None):
+    """`overrides` is an optional {column: action} map that wins over the policy for that
+    column only, so a role can be given one field in full without opening its whole level."""
 
+    overrides = overrides or {}
     masked_row = {}
 
     for column, value in row.items():
@@ -131,8 +134,8 @@ def mask_row(row, role, tags, policy):
             masked_row[column] = value
             continue
 
-        # Find the action for this role
-        action = policy.get(sensitivity, "REDACT")
+        # Find the action for this role, letting a per-column exception win
+        action = overrides.get(column) or policy.get(sensitivity, "REDACT")
 
         if action == "SHOW":
             masked_row[column] = value

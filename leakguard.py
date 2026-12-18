@@ -9,7 +9,8 @@ blocked before the query runs:
      (SELECT card_no AS x, SUBSTR(card_no, 1, 12), CASE WHEN card_no ...).
   3. Sub-queries, CTEs and UNIONs, which this simple check cannot follow.
 
-A column the role may see in full (action SHOW) is never restricted. Columns the tagger did not
+A column the role may see in full (action SHOW, whether from its level or from a per-column
+exception in policies.py) is never restricted. Columns the tagger did not
 tag are treated as visible, the same as masking.mask_row does.
 
 Use:  leakguard.check(sql, role, tags)      raises LeakGuardError, otherwise returns None.
@@ -32,11 +33,16 @@ _BARE = re.compile(r"(?:[A-Za-z_]\w*\s*\.\s*)?([A-Za-z_]\w*)")
 
 
 def _hidden_columns(role, tags):
-    """Columns the role may not see in full, taken from the tag dictionary."""
+    """Columns the role may not see in full, taken from the tag dictionary. A column the role's
+    policy opens by name (policies.COLUMN_OVERRIDES) counts as visible, so Leak Guard and
+    masking.mask_row always agree about what is hidden."""
+    overrides = policies.get_column_overrides(role)
     names = set()
     for key in tags:
         col = key[-1] if isinstance(key, tuple) else key
         if not isinstance(col, str):
+            continue
+        if overrides.get(col) == "SHOW":
             continue
         level = masking.find_tag(col, tags)
         if level and policies.get_action(role, level) != "SHOW":

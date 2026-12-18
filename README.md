@@ -85,6 +85,28 @@ served as static files by Flask and has no React or build step:
   receipt with Undo. The decision is sent five seconds after the admin chooses, so Undo really does cancel it;
   nothing reaches the server until that grace period is up.
 
+## Customer profiles
+
+Clicking any customer in the records table opens `/customer/CN-1001`, their record laid out like the
+statement a customer sees of their own account: holder details, account details, the balances, every
+transaction and any loans. Staff only; a customer who tries the URL is sent back to their own statement.
+An admin can freeze or unfreeze the account from here, and every view is audited.
+
+What is hidden there is decided by the same policy engine as everywhere else, so a manager and an admin
+see different things on the same page:
+
+| Field | Manager | Admin |
+|---|---|---|
+| Name, city, type, dates, balances, transactions, loans | Full | Full |
+| Card number, Aadhaar, phone | Last 4 | **Full** |
+| PAN, account number, address, date of birth, email | Last 4 | Last 4 |
+
+Card number, Aadhaar and PAN all sit at `PII_HIGH`, so the admin's three cannot be opened by sensitivity
+level without opening PAN too. `policies.COLUMN_OVERRIDES` names those columns instead, and
+`masking.mask_row` takes them as an `overrides` argument. Leak Guard reads the same overrides, so a column
+the admin may read in full is also a column the admin may sort or filter on, and PAN stays refused for both.
+These rules apply to the records table and the Access policies page as well, not just the profile.
+
 ## Known limits
 
 - Masking works on the column names a query returns. The website only runs fixed queries, and
