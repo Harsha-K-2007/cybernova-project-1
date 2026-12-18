@@ -23,7 +23,11 @@ Logins for the demo are in `DEMO_LOGINS.md` (delete that file if the repo goes p
 | Own name, Aadhaar, PAN, card, balance, transactions | full | n/a | n/a |
 | Other customers | never | name, balance in full; card, Aadhaar, PAN, phone last 4 | same, but phone in full |
 | Audit log | no | own team | everything |
+| Total debt column (outstanding loans, red) | no | no | yes |
+| Freeze or unfreeze a customer's account | no | no | yes |
 | Create customer logins, approve access requests | no | no | yes |
+
+A frozen customer can still sign in, but sees only "Your account has been frozen" and no data. The check runs on every request, so an open session is cut off the moment the admin freezes it. Freezes are stored in `auth.db` and every freeze or unfreeze is audited.
 
 A customer can request manager or admin access; the admin sees the request under *Access policies* and
 approves or denies it. The role is read from the database on every request, so an approval applies at once.
@@ -50,6 +54,23 @@ and ignores any `customer_id` sent by the browser.
 | `tagger.py`, `audit.py`, `test_tagging_audit.py` | auto-tagging and audit log | Person 4 |
 | `server.py`, `web/`, `accounts.py`, `profiles.py`, `site_db.py`, `leakguard.py`, `test_server.py` | the website | Person 3 |
 | `ground_truth_tags.json` | answer key for the tagger test | |
+
+## Sign-up page and the look of the site
+
+`/signup` is a public page. It asks for the whole customer record — name, email, mobile, date of birth,
+address, city, PAN and Aadhaar — and every box is required. The page checks each one as you type (including
+the Aadhaar check digit, the same Verhoeff test the server runs) and the server checks them all again.
+
+Signing up **never creates a login**. Only the details and a salted hash of the password are stored in
+`signup_requests`, so the 14 demo logins and the ones an admin creates are still the only ones that work.
+The admin sees each request in full on the Users page and opens the account with one click: the person keeps
+the password they chose, and the bank issues their login ID (`user11`, `user12`, …). Signing in is only ever
+a login ID and a password; the email address is a contact detail, not a credential.
+At most 200 requests can wait at once, and a second request from the same email is ignored.
+
+Every page — sign in, sign up, the customer statement and the staff console — shares one dark theme in
+`web/assets/theme.css`, with the film grain and other shared chrome in `web/assets/theme.js`. The sign-in page
+keeps its WebGL CYBERNOVA animation. Fonts are bundled in `web/assets` (Geist and Geist Mono, both OFL).
 
 ## Known limits
 

@@ -57,6 +57,22 @@ def init_auth():
                 CHECK(status IN ('pending','approved','denied')),
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             decided_by TEXT, decided_at TEXT)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS signup_requests(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            phone TEXT NOT NULL DEFAULT '', dob TEXT NOT NULL DEFAULT '',
+            address TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '',
+            pan TEXT NOT NULL DEFAULT '', aadhaar TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','dismissed')),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        # a database made by an earlier version only has name/email/password
+        have = {r[1] for r in con.execute("PRAGMA table_info(signup_requests)")}
+        for col in ("phone", "dob", "address", "city", "pan", "aadhaar"):
+            if col not in have:
+                con.execute(f"ALTER TABLE signup_requests ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+        con.execute("""CREATE TABLE IF NOT EXISTS frozen_accounts(
+            customer_id INTEGER PRIMARY KEY, frozen_by TEXT NOT NULL,
+            frozen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
         if con.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
             con.executemany("INSERT INTO users(login_id,password_hash,role,customer_id) VALUES(?,?,?,?)",
                             DEMO_USERS)
@@ -104,12 +120,17 @@ def list_users():
             "SELECT login_id, role, customer_id, created_at FROM users ORDER BY rowid")]
 
 
-def create_user(customer_id, password=None):
+def create_user(customer_id, password=None, password_hash=None):
     """Admin creates a customer login. Returns (login_id, password). A password is
-    generated when none is given and is shown to the admin once, never stored in clear."""
-    password = password or secrets.token_urlsafe(9)
-    if len(password) < 8:
-        raise ValueError("Password must be at least 8 characters.")
+    generated when none is given and is shown to the admin once, never stored in clear.
+    When the customer already chose one at sign-up, pass its hash instead (password is then None)."""
+    if password_hash:
+        password = None
+    else:
+        password = password or secrets.token_urlsafe(9)
+        if len(password) < 8:
+            raise ValueError("Password must be at least 8 characters.")
+        password_hash = generate_password_hash(password, method="pbkdf2:sha256")
     with closing(_connect()) as con, con:
         n = con.execute("SELECT COUNT(*) FROM users WHERE role='user'").fetchone()[0] + 1
         login_id = f"user{n:02d}"
@@ -117,9 +138,54 @@ def create_user(customer_id, password=None):
             n += 1
             login_id = f"user{n:02d}"
         con.execute("INSERT INTO users(login_id,password_hash,role,customer_id) VALUES(?,?,?,?)",
-                    (login_id, generate_password_hash(password, method="pbkdf2:sha256"),
-                     "user", customer_id))
+                    (login_id, password_hash, "user", customer_id))
     return login_id, password
+
+
+# ---- sign-up requests (public form; nothing can sign in until an admin creates the account) ----
+MAX_PENDING_SIGNUPS = 200
+
+
+SIGNUP_FIELDS = ("name", "email", "phone", "dob", "address", "city", "pan", "aadhaar")
+
+
+def add_signup(details, password):
+    """Store a sign-up request: the customer's details plus a hash of the password they chose.
+    The plain password is never kept, and no login is created here. Repeats for the same email
+    are ignored, so the form cannot be used to fill the admin's queue with one address."""
+    row = {k: details[k] for k in SIGNUP_FIELDS}
+    with closing(_connect()) as con, con:
+        if con.execute("SELECT 1 FROM signup_requests WHERE lower(email)=lower(?) AND status='pending'",
+                       (row["email"],)).fetchone():
+            return
+        if con.execute("SELECT COUNT(*) FROM signup_requests WHERE status='pending'").fetchone()[0] \
+                >= MAX_PENDING_SIGNUPS:
+            raise ValueError("Sign-ups are busy right now. Please try again later.")
+        cols = ",".join(SIGNUP_FIELDS)
+        marks = ",".join("?" * len(SIGNUP_FIELDS))
+        con.execute(f"INSERT INTO signup_requests({cols},password_hash) VALUES({marks},?)",
+                    tuple(row[k] for k in SIGNUP_FIELDS)
+                    + (generate_password_hash(password, method="pbkdf2:sha256"),))
+
+
+def pending_signups():
+    with closing(_connect()) as con:
+        return [dict(r) for r in con.execute(
+            "SELECT id, name, email, phone, dob, address, city, pan, aadhaar, created_at "
+            "FROM signup_requests WHERE status='pending' ORDER BY id")]
+
+
+def get_signup(signup_id):
+    with closing(_connect()) as con:
+        row = con.execute("SELECT * FROM signup_requests WHERE id=? AND status='pending'",
+                          (signup_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def close_signup(signup_id, status):
+    with closing(_connect()) as con, con:
+        con.execute("UPDATE signup_requests SET status=? WHERE id=? AND status='pending'",
+                    (status, signup_id))
 
 
 # ---- access requests -----------------------------------------------------------------------
@@ -158,6 +224,29 @@ def decide(request_id, approve, admin_login):
             con.execute("UPDATE users SET role=? WHERE login_id=?",
                         (r["requested_role"], r["login_id"]))
         return dict(r)
+
+
+# ---- account freeze (admin only; checked on every customer request) ---------------------------
+def is_frozen(customer_id):
+    if customer_id is None:
+        return False
+    with closing(_connect()) as con:
+        return con.execute("SELECT 1 FROM frozen_accounts WHERE customer_id=?",
+                           (customer_id,)).fetchone() is not None
+
+
+def frozen_ids():
+    with closing(_connect()) as con:
+        return {r[0] for r in con.execute("SELECT customer_id FROM frozen_accounts")}
+
+
+def set_frozen(customer_id, frozen, admin_login):
+    with closing(_connect()) as con, con:
+        if frozen:
+            con.execute("INSERT OR IGNORE INTO frozen_accounts(customer_id, frozen_by) VALUES(?,?)",
+                        (customer_id, admin_login))
+        else:
+            con.execute("DELETE FROM frozen_accounts WHERE customer_id=?", (customer_id,))
 
 
 def valid_phone(s):

@@ -1,0 +1,100 @@
+/* CyberNova shared dark theme. Every page loads this, so the site looks like one product. */
+@font-face{font-family:"Geist";src:url(/assets/geist.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Geist Mono";src:url(/assets/geist-mono.woff2) format("woff2");font-weight:100 900;font-display:swap}
+
+:root{
+  color-scheme:dark;
+  --bg0:#2c2c2b; --bg1:#262727; --bg2:#1f2224; --bg3:#191d1f;
+  --panel:#303231; --panel2:rgba(255,255,255,.045); --raise:rgba(255,255,255,.07);
+  --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.14);
+  --ink:#e9e7e2; --muted:#a4a29d; --dim:#797773;
+  --cta:#ecebe6; --ctaInk:#1a1918;
+  --ok:#a9d8b5; --bad:#ff8f87; --warn:#e8c07a; --info:#9fc4d8;
+  --sans:Geist,ui-sans-serif,system-ui,"Segoe UI",sans-serif;
+  --mono:"Geist Mono",ui-monospace,Menlo,Consolas,monospace;
+  --r:12px;
+}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:84px}
+html{min-height:100%;background:var(--bg2)}
+body{margin:0;min-height:100vh;color:var(--ink);font:400 14.5px/1.55 var(--sans);
+  background:radial-gradient(ellipse 70% 75% at 50% 42%,var(--bg0) 0%,var(--bg1) 36%,var(--bg2) 70%,var(--bg3) 100%) fixed;
+  -webkit-font-smoothing:antialiased;overflow-x:clip}
+a{color:var(--ink)}
+.mono{font-family:var(--mono)}
+[hidden]{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* grain sits over everything but takes no clicks */
+#grain{position:fixed;inset:0;width:100%;height:100%;display:block;pointer-events:none;z-index:60;opacity:.055;mix-blend-mode:screen}
+
+/* ---- header ---- */
+.hdr{position:fixed;z-index:50;top:16px;left:16px;right:16px;height:38px;pointer-events:none}
+.hdr .pill{pointer-events:auto;position:absolute;top:0;height:38px;display:flex;align-items:center;
+  border-radius:12px;background:rgba(18,19,19,.6);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+  box-shadow:inset 0 0 0 1px var(--line)}
+.hdr .brand{left:50%;transform:translateX(-50%);gap:9px;padding:0 22px;text-decoration:none;
+  font-weight:500;font-size:13.5px;letter-spacing:.17em;white-space:nowrap}
+.hdr .left{left:0;padding:0 16px;gap:8px;font:400 11.5px var(--mono);letter-spacing:.14em;color:var(--dim);text-transform:uppercase}
+.hdr .right{right:0;padding:5px;gap:3px}
+.hdr .right a,.hdr .right button{height:28px;display:flex;align-items:center;gap:6px;padding:0 12px;border:0;border-radius:9px;
+  background:none;color:var(--muted);font:inherit;font-size:12.5px;text-decoration:none;cursor:pointer;transition:color .18s,background .18s}
+.hdr .right a:hover,.hdr .right button:hover{color:var(--ink);background:var(--panel2)}
+.hdr .right .cta{background:var(--cta);color:var(--ctaInk);font-weight:500}
+.hdr .right .cta:hover{background:#fff;color:var(--ctaInk)}
+.hdr .sep{width:1px;height:18px;background:var(--line2);margin:0 4px;flex:none}
+.mark{display:grid;grid-template-columns:repeat(3,3px);gap:2px;flex:none}
+.mark i{width:3px;height:3px;border-radius:50%;background:currentColor}
+.mark i:nth-child(1),.mark i:nth-child(3),.mark i:nth-child(7),.mark i:nth-child(9){opacity:0}
+
+/* ---- surfaces ---- */
+.wrap{max-width:1180px;margin:0 auto;padding:96px 20px 60px}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:var(--r);padding:20px}
+.card + .card{margin-top:16px}
+h1{margin:0;font-size:26px;font-weight:550;letter-spacing:-.01em}
+h2{margin:0 0 12px;font:400 11px var(--mono);letter-spacing:.16em;color:var(--dim);text-transform:uppercase}
+.lead{color:var(--muted);margin:6px 0 0}
+
+/* ---- controls ---- */
+input,select,textarea{width:100%;height:42px;padding:0 14px;border:1px solid var(--line2);border-radius:10px;
+  background:rgba(0,0,0,.22);color:var(--ink);font:inherit;outline:0;transition:border-color .18s,box-shadow .18s}
+textarea{height:auto;padding:11px 14px;resize:vertical}
+input::placeholder,textarea::placeholder{color:var(--dim)}
+input:focus,select:focus,textarea:focus{border-color:rgba(236,235,230,.55);box-shadow:0 0 0 3px rgba(236,235,230,.1)}
+input:invalid:not(:placeholder-shown){border-color:rgba(255,143,135,.6)}
+select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+  background-position:calc(100% - 17px) 18px,calc(100% - 12px) 18px;background-size:5px 5px;background-repeat:no-repeat;padding-right:34px}
+button,.btn{height:42px;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:0 18px;
+  border:1px solid var(--line2);border-radius:10px;background:var(--panel2);color:var(--ink);font:inherit;font-weight:500;
+  text-decoration:none;cursor:pointer;transition:background .18s,border-color .18s,opacity .18s}
+button:hover,.btn:hover{background:var(--raise);border-color:rgba(255,255,255,.22)}
+button.primary,.btn.primary{background:var(--cta);color:var(--ctaInk);border-color:var(--cta)}
+button.primary:hover,.btn.primary:hover{background:#fff;border-color:#fff}
+button.sm{height:30px;padding:0 11px;font-size:12.5px;border-radius:8px}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid rgba(236,235,230,.6);outline-offset:2px}
+
+/* ---- data ---- */
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{padding:10px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font:400 10.5px var(--mono);letter-spacing:.13em;color:var(--dim);text-transform:uppercase}
+tbody tr:hover td{background:var(--panel2)}
+td.n,th.n{text-align:right;font-family:var(--mono)}
+.chip{display:inline-flex;align-items:center;height:21px;padding:0 8px;border-radius:999px;background:var(--panel2);
+  border:1px solid var(--line2);font:400 11px var(--mono);letter-spacing:.07em;color:var(--muted)}
+.ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)} .muted{color:var(--muted)} .dim{color:var(--dim)}
+.debt{color:var(--bad);font-family:var(--mono)}
+
+@media(max-width:700px){
+  /* the pills stop overlapping and simply sit side by side */
+  .hdr{left:10px;right:10px;height:auto;display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .hdr .pill{position:static;transform:none;min-width:0}
+  .hdr .left{display:none}
+  .hdr .brand{padding:0 13px;font-size:11.5px;letter-spacing:.12em}
+  .hdr .right{padding:4px;overflow-x:auto}
+  .hdr .right a,.hdr .right button{padding:0 9px;font-size:12px}
+  .hide-sm{display:none!important}
+  .wrap{padding:92px 14px 48px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

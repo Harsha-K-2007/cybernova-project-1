@@ -14,8 +14,18 @@ import server  # noqa: E402
 
 USERS = {f"user{i+1:02d}": p for i, p in enumerate(
     ["Ua7#k2", "Ub3$m9", "Uc8@p4", "Ud5!r1", "Ue2%t6", "Uf9&w3", "Ug4*y8", "Uh6?z5", "Ui1=q7", "Uj0+n2"])}
+MANAGERS_FIRST = ("manager01", "Ma4#x7")
 MANAGERS = {"manager01": "Ma4#x7", "manager02": "Mb9$c2", "manager03": "Mc5@v8"}
 ADMIN = ("admin01", "Ad#9Nova!")
+SIGNUP_A = {"name": "Rhea Menon", "email": "rhea.menon@example.com", "phone": "9845012376",
+            "dob": "1994-03-11", "address": "14, Lake View Road", "city": "Bengaluru",
+            "pan": "AQWPM4417K", "aadhaar": "6580 7302 1578"}
+SIGNUP_B = {"name": "Imran Qureshi", "email": "imran.q@example.com", "phone": "9812277431",
+            "dob": "1990-07-02", "address": "9, Rose Lane", "city": "Hyderabad",
+            "pan": "BZXPQ7741L", "aadhaar": "5681 9303 6428"}
+SIGNUP_C = {"name": "Dia Mathew", "email": "dia.m@example.com", "phone": "9700418823",
+            "dob": "1998-11-23", "address": "3, Hill Street", "city": "Kochi",
+            "pan": "CNMPD9918R", "aadhaar": "8212 9972 2003"}
 GOOD = {"name": "Test Person", "email": "t.person@example.com", "phone": "9123456780",
         "dob": "1995-05-05", "address": "1, Test Road", "city": "Pune", "pan": "ABCPT1234Z",
         "aadhaar": "3847 5920 1743", "opening_balance": 500}
@@ -228,6 +238,127 @@ class Tests(unittest.TestCase):
         self.assertGreaterEqual(before, 10)
         self.assertFalse(site_db.build_site_db())          # existing file is left alone
 
+    # ---- admin: total debt and freeze account -------------------------------------------------
+    def test_total_debt_is_admin_only_and_correct(self):
+        rows = {r["display_id"]: r for r in client(*ADMIN).get("/api/staff/customers").get_json()["rows"]}
+        self.assertEqual(rows["CN-1002"]["total_debt"], 2845000.0)      # one home loan
+        self.assertEqual(rows["CN-1004"]["total_debt"], 0.0)            # no loans
+        mrows = client("manager01", MANAGERS["manager01"]).get("/api/staff/customers").get_json()["rows"]
+        self.assertTrue(all("total_debt" not in r for r in mrows))
+        # an admin looking at the manager view does not get it either
+        a = client(*ADMIN)
+        a.post("/api/view", json={"role": "manager"})
+        self.assertNotIn("total_debt", a.get("/api/staff/customers").get_json()["rows"][0])
+
+    def test_freeze_blocks_the_customer_and_unfreeze_restores_access(self):
+        a = client(*ADMIN)
+        u = client("user04", USERS["user04"])
+        self.assertEqual(u.get("/api/me/statement").status_code, 200)
+        try:
+            r = a.post("/api/staff/freeze", json={"customer_id": 4, "freeze": True})
+            self.assertEqual(r.status_code, 200, r.get_json())
+            # the customer's open session is cut off at once, and gets the message
+            blocked = u.get("/api/me/statement")
+            self.assertEqual(blocked.status_code, 403)
+            self.assertTrue(blocked.get_json()["frozen"])
+            self.assertIn("frozen", blocked.get_json()["error"].lower())
+            self.assertNotIn("info", blocked.get_json())
+            self.assertTrue(u.get("/api/session").get_json()["frozen"])
+            # a fresh login still works (so the message can be shown) but data stays blocked
+            u2 = client("user04", USERS["user04"])
+            self.assertEqual(u2.get("/api/me/statement").status_code, 403)
+            # staff list shows it
+            row = [x for x in a.get("/api/staff/customers").get_json()["rows"] if x["customer_id"] == 4][0]
+            self.assertTrue(row["frozen"])
+            # audit trail
+            sqls = [x["sql"] for x in a.get("/api/staff/audit").get_json()["rows"]]
+            self.assertTrue(any("froze account CN-?" in q or "froze account CN-" in q for q in sqls))
+        finally:
+            a.post("/api/staff/freeze", json={"customer_id": 4, "freeze": False})
+        self.assertEqual(u.get("/api/me/statement").status_code, 200)
+        self.assertFalse(u.get("/api/session").get_json()["frozen"])
+
+    def test_only_admin_can_freeze(self):
+        for who in (client("manager01", MANAGERS["manager01"]), client("user06", USERS["user06"]),
+                    server.app.test_client()):
+            self.assertIn(who.post("/api/staff/freeze", json={"customer_id": 6, "freeze": True}).status_code,
+                          (401, 403))
+        self.assertEqual(client("user06", USERS["user06"]).get("/api/me/statement").status_code, 200)
+        a = client(*ADMIN)
+        a.post("/api/view", json={"role": "manager"})                      # admin acting as manager
+        self.assertEqual(a.post("/api/staff/freeze", json={"customer_id": 6, "freeze": True}).status_code, 403)
+
+    def test_freeze_input_checks(self):
+        a = client(*ADMIN)
+        for body in ({"customer_id": 9999, "freeze": True}, {"customer_id": "x", "freeze": True},
+                     {"customer_id": 4, "freeze": "yes"}, {}):
+            self.assertIn(a.post("/api/staff/freeze", json=body).status_code, (400, 404), body)
+        self.assertEqual(a.post("/api/staff/freeze", data="customer_id=4").status_code, 415)
+
+    def test_signup_form_never_creates_a_login(self):
+        c = server.app.test_client()
+        self.assertEqual(c.get("/signup").status_code, 200)
+        body = dict(SIGNUP_A, password="Zq8!never-used-pw")
+        self.assertEqual(c.post("/api/signup", json=body).status_code, 200, c.post("/api/signup", json=body).get_json())
+        for lid in ("user11", body["email"], body["name"]):
+            self.assertEqual(c.post("/api/login", json={"login_id": lid,
+                                                        "password": body["password"]}).status_code, 401, lid)
+
+    def test_signup_requires_every_customer_field(self):
+        c = server.app.test_client()
+        full = dict(SIGNUP_A, password="longenough1")
+        for field in ("name", "email", "phone", "dob", "address", "city", "pan", "aadhaar", "password"):
+            self.assertEqual(c.post("/api/signup", json={**full, field: ""}).status_code, 400, field)
+        for bad in ({"phone": "12345"}, {"email": "nope"}, {"pan": "XX1"}, {"aadhaar": "1234 5678 9012"},
+                    {"dob": "2020-01-01"}, {"password": "short"}, {"dob": "not-a-date"}):
+            self.assertEqual(c.post("/api/signup", json={**full, **bad}).status_code, 400, bad)
+        self.assertEqual(c.post("/api/signup", data="name=x").status_code, 415)
+        self.assertEqual(c.post("/api/signup", json={}).status_code, 400)
+
+    def test_signup_rejects_details_that_already_belong_to_a_customer(self):
+        c = server.app.test_client()
+        _, rows = server.db.run_query("SELECT pan, aadhaar FROM customers LIMIT 1")
+        pan, aadhaar = rows[0]
+        self.assertEqual(c.post("/api/signup", json=dict(SIGNUP_A, pan=pan,
+                                                         password="longenough1")).status_code, 400)
+        self.assertEqual(c.post("/api/signup", json=dict(SIGNUP_A, aadhaar=aadhaar,
+                                                         password="longenough1")).status_code, 400)
+
+    def test_signup_queue_is_admin_only_and_approval_keeps_their_password(self):
+        chosen = "MyOwnPass99"
+        self.assertEqual(server.app.test_client().post(
+            "/api/signup", json=dict(SIGNUP_B, password=chosen)).status_code, 200)
+        self.assertEqual(client(*MANAGERS_FIRST).get("/api/staff/signups").status_code, 403)
+        self.assertEqual(server.app.test_client().get("/api/staff/signups").status_code, 401)
+        a = client(*ADMIN)
+        reqs = a.get("/api/staff/signups").get_json()["signups"]
+        mine = [r for r in reqs if r["email"] == SIGNUP_B["email"]]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(mine[0]["city"], SIGNUP_B["city"])        # the admin sees what they filled in
+        self.assertNotIn(chosen, str(reqs))                        # but never the password itself
+        self.assertNotIn("password_hash", mine[0])
+        # one click: the request id alone is enough to create the account
+        r = a.post("/api/staff/users", json={"signup_id": mine[0]["id"], "opening_balance": 1000})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        d = r.get_json()
+        self.assertIsNone(d["password"])                           # staff is not shown their password
+        self.assertEqual(server.app.test_client().post(
+            "/api/login", json={"login_id": d["login_id"], "password": chosen}).status_code, 200)
+        self.assertFalse([x for x in a.get("/api/staff/signups").get_json()["signups"]
+                          if x["id"] == mine[0]["id"]])
+        self.assertEqual(a.post("/api/staff/users",
+                                json={"signup_id": mine[0]["id"]}).status_code, 400)
+
+    def test_signup_dismiss(self):
+        server.app.test_client().post("/api/signup", json=dict(SIGNUP_C, password="longenough1"))
+        a = client(*ADMIN)
+        sid = [r for r in a.get("/api/staff/signups").get_json()["signups"]
+               if r["email"] == SIGNUP_C["email"]][0]["id"]
+        self.assertEqual(a.post("/api/staff/signups/dismiss", json={"id": sid}).status_code, 200)
+        self.assertEqual(a.post("/api/staff/signups/dismiss", json={"id": sid}).status_code, 404)
+        self.assertEqual(a.post("/api/staff/signups/dismiss", json={"id": "x"}).status_code, 400)
+        self.assertEqual(client(*MANAGERS_FIRST).post("/api/staff/signups/dismiss",
+                                                      json={"id": sid}).status_code, 403)
 
 if __name__ == "__main__":
     unittest.main()

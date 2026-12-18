@@ -76,6 +76,7 @@ COL_TABLE = {c: tb for (tb, c) in TAGS if tb in STAFF_TABLES}
 
 FIELDS = [("Customer name", "name"), ("Card number", "card_no"), ("Aadhaar", "aadhaar"),
           ("PAN", "pan"), ("Phone", "phone"), ("Account balance", "balance")]
+FROZEN_MSG = "Your account has been frozen. Please contact your branch or customer support."
 ACTION_LABEL = {"SHOW": "Full", "PARTIAL": "Last 4", "HASH": "Hashed", "REDACT": "Hidden"}
 
 STAFF_SQL = (
@@ -146,7 +147,8 @@ def headers(resp):
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Referrer-Policy"] = "no-referrer"
-    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Cache-Control"] = ("public, max-age=86400" if request.path.startswith("/assets/")
+                                     else "no-store")
     return resp
 
 
@@ -157,6 +159,18 @@ def home():
     if u:
         return redirect("/console" if u["role"] != "user" else "/statement")
     return send_from_directory(WEB, "login.html")
+
+
+@app.get("/signup")
+def signup_page():
+    if me():
+        return redirect("/")
+    return send_from_directory(WEB, "signup.html")
+
+
+@app.get("/assets/<path:name>")
+def assets(name):
+    return send_from_directory(WEB / "assets", name)
 
 
 @app.get("/console")
@@ -210,6 +224,57 @@ def login():
     return jsonify(ok=True, redirect="/console" if user["role"] != "user" else "/statement")
 
 
+def _customer_details(b, mine=False):
+    """Validate the customer details that both the sign-up form and the admin's Create form send.
+    `mine` only changes the wording, so the person signing up reads "your" rather than "the
+    customer's". Returns a clean dict ready for site_db.add_customer."""
+    you, your = ("you", "your") if mine else ("the customer", "the customer's")
+    name = _clean(b, "name", r"[A-Za-z][A-Za-z .'-]{1,59}", f"Enter {your} full name.")
+    email = _clean(b, "email", r"[^@\s]+@[^@\s]+\.[^@\s]+", "Enter a valid email address.", 120)
+    phone = _clean(b, "phone", r"[6-9]\d{9}", "Phone must be 10 digits starting with 6 to 9.")
+    dob = _clean(b, "dob", r"\d{4}-\d{2}-\d{2}", "Enter the date of birth.")
+    try:
+        born = datetime.strptime(dob, "%Y-%m-%d").date()
+    except ValueError:
+        raise ValueError("Enter a real date of birth.")
+    today = date.today()
+    age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+    if born > today or age < 18:
+        raise ValueError(f"{you.capitalize()} must be at least 18.")
+    address = _clean(b, "address", None, "Enter the address.", 120)
+    city = _clean(b, "city", r"[A-Za-z .'-]{2,40}", "Enter the city.")
+    pan = _clean(b, "pan", r"[A-Za-z]{5}\d{4}[A-Za-z]", "PAN looks like ABCPK1234F.").upper()
+    digits = re.sub(r"[ -]", "", str(b.get("aadhaar", "")))
+    if not re.fullmatch(r"[2-9]\d{11}", digits) or not seed.verhoeff_valid(digits):
+        raise ValueError("Aadhaar must be 12 digits with a valid check digit.")
+    aadhaar = f"{digits[:4]} {digits[4:8]} {digits[8:]}"
+    _, taken = db.run_query("SELECT COUNT(*) FROM customers WHERE pan = ? OR aadhaar = ?",
+                            (pan, aadhaar))
+    if taken[0][0]:
+        raise ValueError("An account with that PAN or Aadhaar already exists.")
+    return dict(name=name, email=email, phone=phone, dob=dob, address=address, city=city,
+                pan=pan, aadhaar=aadhaar)
+
+
+@app.post("/api/signup")
+def signup():
+    """Public sign-up form. It only records a request: no login exists until an admin reviews it
+    and creates the account, so this form can never let anyone sign in by itself. The person's
+    login ID is issued by the admin; the email is only a contact detail."""
+    if not request.is_json:
+        return jsonify(error="JSON required."), 415
+    b = request.get_json(silent=True) or {}
+    try:
+        details = _customer_details(b, mine=True)
+        password = str(b.get("password", ""))
+        if not 8 <= len(password) <= 128:
+            raise ValueError("Password must be 8 to 128 characters.")
+        accounts.add_signup(details, password)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    return jsonify(ok=True)
+
+
 @app.post("/api/logout")
 def logout():
     u = me()
@@ -225,6 +290,7 @@ def session_info(u):
     mine = accounts.pending_requests(u["login_id"])
     out = {"login_id": u["login_id"], "role": u["role"], "view": u["view"],
            "has_statement": u["customer_id"] is not None,
+           "frozen": accounts.is_frozen(u["customer_id"]),
            "pending": [r["requested_role"] for r in mine]}
     if u["view"] == "admin":
         out["requests"] = accounts.pending_requests()
@@ -292,6 +358,11 @@ def staff_customers(u):
         cols, rows = db.run_query(sql, params)
         policy = policies.get_policy(view)
         out, masked = [], set()
+        frozen = accounts.frozen_ids()
+        debt = {}
+        if view == "admin":          # total debt = outstanding loans; shown in the admin view only
+            _, drows = db.run_query("SELECT customer_id, SUM(outstanding) FROM loans GROUP BY customer_id")
+            debt = {cid: round(total, 2) for cid, total in drows}
         for row in rows:
             raw = dict(zip(cols, row))
             m = masking.mask_row(raw, view, COLTAGS, policy)
@@ -299,6 +370,9 @@ def staff_customers(u):
                 if c in COLTAGS and m[c] != raw[c]:
                     masked.add(f"{COL_TABLE[c]}.{c}")
             m["display_id"] = display_id(raw["customer_id"])
+            m["frozen"] = raw["customer_id"] in frozen
+            if view == "admin":
+                m["total_debt"] = debt.get(raw["customer_id"], 0.0)
             out.append(m)
         log(u, sql, sorted(masked))
         return jsonify(rows=out, masked=sorted(masked), view=view)
@@ -346,30 +420,42 @@ def _clean(body, key, pattern, msg, maxlen=80):
     return v
 
 
+@app.get("/api/staff/signups")
+@staff("admin")
+def staff_signups(u):
+    return jsonify(signups=accounts.pending_signups())
+
+
+@app.post("/api/staff/signups/dismiss")
+@staff("admin")
+def staff_signup_dismiss(u):
+    try:
+        sid = int((request.get_json(silent=True) or {}).get("id"))
+    except (TypeError, ValueError):
+        return jsonify(error="Unknown request."), 400
+    if not accounts.get_signup(sid):
+        return jsonify(error="Request not found or already handled."), 404
+    accounts.close_signup(sid, "dismissed")
+    log(u, "EVENT dismissed a sign-up request")
+    return jsonify(ok=True)
+
+
 @app.post("/api/staff/users")
 @staff("admin")
 def staff_create_user(u):
     b = request.get_json(silent=True) or {}
     try:
-        name = _clean(b, "name", r"[A-Za-z][A-Za-z .'-]{1,59}", "Enter the customer's full name.")
-        email = _clean(b, "email", r"[^@\s]+@[^@\s]+\.[^@\s]+", "Enter a valid email address.")
-        phone = _clean(b, "phone", r"[6-9]\d{9}", "Phone must be 10 digits starting with 6 to 9.")
-        dob = _clean(b, "dob", r"\d{4}-\d{2}-\d{2}", "Enter the date of birth.")
-        try:
-            born = datetime.strptime(dob, "%Y-%m-%d").date()
-        except ValueError:
-            raise ValueError("Enter a real date of birth.")
-        today = date.today()
-        age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
-        if born > today or age < 18:
-            raise ValueError("The customer must be at least 18.")
-        address = _clean(b, "address", None, "Enter the address.", 120)
-        city = _clean(b, "city", r"[A-Za-z .'-]{2,40}", "Enter the city.")
-        pan = _clean(b, "pan", r"[A-Z]{5}\d{4}[A-Z]", "PAN looks like ABCPK1234F.").upper()
-        aadhaar_digits = re.sub(r"[ -]", "", str(b.get("aadhaar", "")))
-        if not re.fullmatch(r"[2-9]\d{11}", aadhaar_digits) or not seed.verhoeff_valid(aadhaar_digits):
-            raise ValueError("Aadhaar must be 12 digits with a valid check digit.")
-        aadhaar = f"{aadhaar_digits[:4]} {aadhaar_digits[4:8]} {aadhaar_digits[8:]}"
+        signup = None
+        if b.get("signup_id") not in (None, ""):
+            try:
+                signup = accounts.get_signup(int(b["signup_id"]))
+            except (TypeError, ValueError):
+                signup = None
+            if not signup:
+                raise ValueError("That sign-up request was not found or is already handled.")
+            # approving a request uses the details the person filled in themselves
+            b = {**signup, **{k: v for k, v in b.items() if str(v).strip() != ""}}
+        details = _customer_details(b)
         try:
             opening = round(float(b.get("opening_balance") or 0), 2)
         except (TypeError, ValueError):
@@ -379,16 +465,40 @@ def staff_create_user(u):
         password = (b.get("password") or "").strip() or None
         if password and len(password) < 8:
             raise ValueError("Password must be at least 8 characters.")
-        _, taken = db.run_query("SELECT COUNT(*) FROM customers WHERE pan = ? OR aadhaar = ?",
-                                (pan, aadhaar))
-        if taken[0][0]:
-            raise ValueError("A customer with that PAN or Aadhaar already exists.")
     except ValueError as e:
         return jsonify(error=str(e)), 400
-    cid = site_db.add_customer(name, email, phone, dob, address, city, pan, aadhaar, opening)
-    login_id, password = accounts.create_user(cid, password)
+    cid = site_db.add_customer(details["name"], details["email"], details["phone"], details["dob"],
+                               details["address"], details["city"], details["pan"],
+                               details["aadhaar"], opening)
+    if signup and not password:
+        # they chose their own password when they signed up, so staff never sees it
+        login_id, _ = accounts.create_user(cid, password_hash=signup["password_hash"])
+        password = None
+    else:
+        login_id, password = accounts.create_user(cid, password)
+    if signup:
+        accounts.close_signup(signup["id"], "approved")
     log(u, f"EVENT created customer {display_id(cid)} and login {login_id}")
     return jsonify(ok=True, login_id=login_id, password=password, customer_id=display_id(cid))
+
+
+@app.post("/api/staff/freeze")
+@staff("admin")
+def staff_freeze(u):
+    b = request.get_json(silent=True) or {}
+    try:
+        cid = int(b.get("customer_id"))
+    except (TypeError, ValueError):
+        return jsonify(error="Unknown customer."), 400
+    freeze = b.get("freeze")
+    if not isinstance(freeze, bool):
+        return jsonify(error="freeze must be true or false."), 400
+    _, found = db.run_query("SELECT COUNT(*) FROM customers WHERE customer_id = ?", (cid,))
+    if not found[0][0]:
+        return jsonify(error="Unknown customer."), 404
+    accounts.set_frozen(cid, freeze, u["login_id"])
+    log(u, f"EVENT {'froze' if freeze else 'unfroze'} account {display_id(cid)}")
+    return jsonify(ok=True, customer_id=display_id(cid), frozen=freeze)
 
 
 # ---- customer statement (own data only) -----------------------------------------------------
@@ -398,6 +508,9 @@ def my_statement(u):
     cid = u["customer_id"]                      # from the server-side session, never from the request
     if cid is None:
         return jsonify(error="No customer profile is linked to this login."), 404
+    if accounts.is_frozen(cid):                 # checked on every request, so a freeze takes effect at once
+        log(u, "EVENT statement blocked, account frozen", status="blocked", reason="account frozen")
+        return jsonify(error=FROZEN_MSG, frozen=True), 403
     sql_info = ("SELECT c.name, c.email, c.phone, c.dob, c.address, c.city, c.pan, c.aadhaar, "
                 "c.created_on, b.branch_name, b.ifsc, a.account_id, a.account_no, a.account_type, "
                 "a.balance, a.opened_on, a.status, k.card_no, k.expiry, k.card_type "

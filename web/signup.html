@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CyberNova | Sign up</title>
+<link rel="stylesheet" href="/assets/theme.css">
+<style>
+#burst{position:fixed;inset:0;width:100%;height:100%;display:block;pointer-events:none;z-index:0}
+main{position:relative;z-index:1;display:flex;justify-content:center;padding:92px 16px 24px}
+.term{width:min(620px,100%);background:rgba(48,50,49,.82);border:1px solid var(--line);border-radius:3px;
+  box-shadow:0 34px 90px rgba(0,0,0,.42);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);
+  animation:pop .8s cubic-bezier(.2,.7,.2,1) .15s both}
+@keyframes pop{from{opacity:0;transform:translateY(10px) scale(.99)}}
+.bar{position:relative;height:28px;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid var(--line)}
+.bar i{width:7px;height:7px;border-radius:50%;background:#8a8a88}
+.bar b{position:absolute;left:0;right:0;text-align:center;font:400 10px var(--mono);letter-spacing:.15em;color:var(--muted);pointer-events:none}
+.pad{padding:22px 22px 24px}
+.intro{margin:0 0 18px;color:var(--muted);font-size:13.5px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:13px 14px}
+.f{display:flex;flex-direction:column;gap:5px;min-width:0}
+.f.wide{grid-column:1/-1}
+.f label{font:400 10.5px var(--mono);letter-spacing:.13em;color:var(--dim);text-transform:uppercase;display:flex;gap:5px}
+.f label s{color:var(--bad);text-decoration:none}
+.f .msg{font-size:11.5px;color:var(--bad);min-height:14px}
+.f input[aria-invalid=true]{border-color:rgba(255,143,135,.65)}
+.rule{height:1px;background:var(--line);margin:18px 0 16px}
+#err{margin:12px 0 0;color:var(--bad);font-size:13px;min-height:18px}
+.act{display:flex;align-items:center;gap:14px;margin-top:14px;flex-wrap:wrap}
+.act .primary{flex:1;min-width:180px}
+.foot{position:relative;z-index:1;margin:0 0 34px;font:400 11px var(--mono);letter-spacing:.1em;color:var(--dim);text-transform:uppercase;text-align:center}
+.foot a{color:var(--muted)}
+.done{text-align:center;padding:10px 4px 4px}
+.done h2{font:550 19px/1.35 var(--sans);letter-spacing:0;color:var(--ink);text-transform:none;margin:0 0 10px}
+.done p{color:var(--muted);margin:0 auto 20px;max-width:400px;font-size:13.5px}
+.done .mono{color:var(--ink)}
+@media(max-width:620px){.grid{grid-template-columns:1fr}main{padding-top:86px}}
+</style></head>
+<body>
+<canvas id="burst" aria-hidden="true"></canvas>
+
+<header class="hdr">
+  <div class="pill left">Open an account</div>
+  <a class="pill brand" href="/"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>CYBERNOVA</a>
+  <nav class="pill right"><a href="/">Sign in</a><a class="cta" href="/signup" aria-current="page">Sign up</a></nav>
+</header>
+
+<main>
+<section class="term">
+  <div class="bar"><i></i><i></i><i></i><b id="ttl">NEW ACCOUNT REQUEST</b></div>
+  <div class="pad" id="box">
+    <p class="intro">Fill in every box. An admin checks your details and opens the account, then you sign in with
+      the login ID the bank issues you and the password you choose here.</p>
+    <form id="f" novalidate>
+      <h2>Your details</h2>
+      <div class="grid">
+        <div class="f wide"><label for="name">Full name <s>*</s></label>
+          <input id="name" name="name" autocomplete="name" maxlength="60" placeholder="Rhea Menon" required>
+          <span class="msg" id="m-name"></span></div>
+        <div class="f"><label for="email">Email <s>*</s></label>
+          <input id="email" name="email" type="email" autocomplete="email" maxlength="120" placeholder="you@example.com" required>
+          <span class="msg" id="m-email"></span></div>
+        <div class="f"><label for="phone">Mobile number <s>*</s></label>
+          <input id="phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="10" placeholder="9845012376" required>
+          <span class="msg" id="m-phone"></span></div>
+        <div class="f"><label for="dob">Date of birth <s>*</s></label>
+          <input id="dob" name="dob" type="date" autocomplete="bday" required>
+          <span class="msg" id="m-dob"></span></div>
+        <div class="f"><label for="city">City <s>*</s></label>
+          <input id="city" name="city" autocomplete="address-level2" maxlength="40" placeholder="Bengaluru" required>
+          <span class="msg" id="m-city"></span></div>
+        <div class="f wide"><label for="address">Address <s>*</s></label>
+          <input id="address" name="address" autocomplete="street-address" maxlength="120" placeholder="14, Lake View Road" required>
+          <span class="msg" id="m-address"></span></div>
+        <div class="f"><label for="pan">PAN <s>*</s></label>
+          <input id="pan" name="pan" class="mono" maxlength="10" placeholder="ABCPK1234F" autocapitalize="characters" spellcheck="false" required>
+          <span class="msg" id="m-pan"></span></div>
+        <div class="f"><label for="aadhaar">Aadhaar <s>*</s></label>
+          <input id="aadhaar" name="aadhaar" class="mono" inputmode="numeric" maxlength="14" placeholder="1234 5678 9012" required>
+          <span class="msg" id="m-aadhaar"></span></div>
+      </div>
+
+      <div class="rule"></div>
+      <h2>Choose a password</h2>
+      <div class="grid">
+        <div class="f"><label for="password">Password <s>*</s></label>
+          <input id="password" name="password" type="password" autocomplete="new-password" maxlength="128" placeholder="At least 8 characters" required>
+          <span class="msg" id="m-password"></span></div>
+        <div class="f"><label for="confirm">Repeat password <s>*</s></label>
+          <input id="confirm" name="confirm" type="password" autocomplete="new-password" maxlength="128" placeholder="Type it again" required>
+          <span class="msg" id="m-confirm"></span></div>
+        <p class="f wide dim" style="margin:0;font-size:12px">Your login ID is issued by the bank, not your email
+          address. You will be given it once the account is open.</p>
+      </div>
+
+      <div id="err" role="alert"></div>
+      <div class="act">
+        <button class="primary" id="go" type="submit">Send request</button>
+        <span class="dim" style="font-size:12px">No account is opened until an admin approves it.</span>
+      </div>
+    </form>
+  </div>
+</section>
+</main>
+<p class="foot" id="foot">Already have an account? <a href="/">Sign in</a></p>
+<h1 class="sr">Request a CyberNova account</h1>
+
+<script src="/assets/theme.js"></script>
+<script>
+{
+const $ = i => document.getElementById(i);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+/* ---- Aadhaar check digit (Verhoeff), the same test the server runs ---- */
+const D_T = [[0,1,2,3,4,5,6,7,8,9],[1,2,3,4,0,6,7,8,9,5],[2,3,4,0,1,7,8,9,5,6],[3,4,0,1,2,8,9,5,6,7],
+             [4,0,1,2,3,9,5,6,7,8],[5,9,8,7,6,0,4,3,2,1],[6,5,9,8,7,1,0,4,3,2],[7,6,5,9,8,2,1,0,4,3],
+             [8,7,6,5,9,3,2,1,0,4],[9,8,7,6,5,4,3,2,1,0]];
+const P_T = [[0,1,2,3,4,5,6,7,8,9],[1,5,7,6,2,8,3,0,9,4],[5,8,0,3,7,9,6,1,4,2],[8,9,1,6,0,4,3,5,2,7],
+             [9,4,5,3,1,2,6,8,7,0],[4,2,8,6,5,7,3,9,0,1],[2,7,9,3,8,0,6,4,1,5],[7,0,4,6,9,1,3,2,5,8]];
+function verhoeff(n) {
+  if (!/^[2-9]\d{11}$/.test(n)) return false;
+  let c = 0;
+  const rev = n.split("").reverse();
+  for (let i = 0; i < rev.length; i++) c = D_T[c][P_T[i % 8][+rev[i]]];
+  return c === 0;
+}
+function age(v) {
+  const d = new Date(v + "T00:00:00");
+  if (!v || isNaN(d)) return null;
+  const t = new Date();
+  return t.getFullYear() - d.getFullYear() - ((t.getMonth() < d.getMonth() ||
+    (t.getMonth() === d.getMonth() && t.getDate() < d.getDate())) ? 1 : 0);
+}
+
+/* ---- every box is required, and is checked here before anything is sent ---- */
+const rules = {
+  name:     v => /^[A-Za-z][A-Za-z .'-]{1,59}$/.test(v) || "Letters, spaces, . ' and - only.",
+  email:    v => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)   || "Enter a valid email address.",
+  phone:    v => /^[6-9]\d{9}$/.test(v)                 || "10 digits, starting 6 to 9.",
+  dob:      v => { const a = age(v); return a === null ? "Enter your date of birth."
+                     : a < 0 ? "That date is in the future."
+                     : a < 18 ? "You must be at least 18 to open an account." : true; },
+  address:  v => v.length >= 4                          || "Enter your address.",
+  city:     v => /^[A-Za-z .'-]{2,40}$/.test(v)         || "Enter your city.",
+  pan:      v => /^[A-Za-z]{5}\d{4}[A-Za-z]$/.test(v)   || "PAN looks like ABCPK1234F.",
+  aadhaar:  v => verhoeff(v.replace(/\D/g, ""))         || "Enter a valid 12-digit Aadhaar number.",
+  password: v => v.length >= 8                          || "At least 8 characters.",
+  confirm:  v => v === $("password").value              || "The two passwords do not match."
+};
+const FIELDS = Object.keys(rules);
+const val = id => $(id).value.trim();
+
+function check(id, quiet) {
+  const r = rules[id](id === "password" || id === "confirm" ? $(id).value : val(id));
+  const ok = r === true, box = $(id), msg = $("m-" + id);
+  // an empty box says nothing until you have tried to leave it or to send
+  const show = !ok && !(quiet && $(id).value === "");
+  box.setAttribute("aria-invalid", show ? "true" : "false");
+  msg.textContent = show ? r : "";
+  return ok;
+}
+FIELDS.forEach(id => {
+  $(id).addEventListener("blur", () => check(id, true));
+  $(id).addEventListener("input", () => {
+    if ($(id).getAttribute("aria-invalid") === "true") check(id, true);
+    $("err").textContent = "";        // the count is stale as soon as they start typing
+    burstKick(.2);
+  });
+});
+$("password").addEventListener("input", () => { if ($("confirm").value) check("confirm", true); });
+// tidy up as people type
+$("pan").addEventListener("input", e => { const p = e.target.selectionStart; e.target.value = e.target.value.toUpperCase(); e.target.setSelectionRange(p, p); });
+$("phone").addEventListener("input", e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 10); });
+$("aadhaar").addEventListener("input", e => {
+  const d = e.target.value.replace(/\D/g, "").slice(0, 12);
+  e.target.value = d.replace(/(\d{4})(?=\d)/g, "$1 ").trim();
+});
+$("dob").max = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+
+$("f").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  $("err").textContent = "";
+  const bad = FIELDS.filter(id => !check(id, false));
+  if (bad.length) {
+    $("err").textContent = bad.length === 1 ? "One box still needs fixing."
+                                            : bad.length + " boxes still need filling in.";
+    $(bad[0]).focus();
+    burstKick(-.3);
+    return;
+  }
+  const body = {};
+  FIELDS.filter(id => id !== "confirm").forEach(id => body[id] = id === "password" ? $(id).value : val(id));
+  const b = $("go");
+  b.disabled = true; b.textContent = "Sending\u2026"; $("ttl").textContent = "SENDING";
+  try {
+    const r = await fetch("/api/signup", {method: "POST", headers: {"Content-Type": "application/json"},
+                                          body: JSON.stringify(body)});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || "Something went wrong. Please try again.");
+    $("ttl").textContent = "REQUEST SENT";
+    $("box").innerHTML = '<div class="done"><h2>Request received</h2>' +
+      '<p>Thanks, ' + esc(body.name.split(" ")[0]) + '. An admin will check your details and open the account. ' +
+      'You will be given your login ID then, and you sign in with the password you just chose.</p>' +
+      '<a class="btn primary" href="/">Back to sign in</a></div>';
+    $("foot").hidden = true;
+    burstKick(1.8);
+  } catch (x) {
+    $("err").textContent = x.message;
+    b.disabled = false; b.textContent = "Send request"; $("ttl").textContent = "NEW ACCOUNT REQUEST";
+    burstKick(-.3);
+  }
+});
+
+/* ---- the starburst behind the panel: thin rays with dots, turning slowly ---- */
+var kick = 0;
+function burstKick(v) { kick = Math.max(-.6, Math.min(2, kick + v)); }
+window.burstKick = burstKick;
+{
+  const cv = $("burst"), ctx = cv.getContext("2d"), term = document.querySelector(".term");
+  const still = matchMedia("(prefers-reduced-motion:reduce)").matches;
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const rays = [], N = 62;
+  for (let n = 0; n < N; n++) {
+    const mids = [], m = rnd() < .55 ? (rnd() < .4 ? 2 : 1) : 0;
+    for (let j = 0; j < m; j++) mids.push({p: .35 + rnd() * .5, r: .8 + rnd() * 1.6, ph: rnd() * 6.28});
+    rays.push({a: n / N * Math.PI * 2 + (rnd() - .5) * .09, len: .62 + rnd() * .42, ph: rnd() * 6.28,
+               sp: .35 + rnd() * .5, r: rnd() < .12 ? 3.2 + rnd() * 1.6 : 1 + rnd() * 1.9,
+               al: .16 + rnd() * .2, mids, dot: rnd() < .86});
+  }
+  const specks = [...Array(26)].map(() => ({a: rnd() * 6.28, d: .25 + rnd() * .85, r: .7 + rnd() * 1.3, ph: rnd() * 6.28}));
+  let dpr = 1;
+  function size() { dpr = Math.min(devicePixelRatio || 1, 2); cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; }
+  size(); addEventListener("resize", size);
+  let last = performance.now(), rot = 0, k = 0;
+  function frame(now) {
+    const dt = Math.min(.05, (now - last) / 1000); last = now;
+    rot += dt * .022; kick *= Math.pow(.12, dt); k += (kick - k) * Math.min(1, dt * 6);
+    const t = now / 1000, b = term.getBoundingClientRect();
+    const cx = (b.left + b.width / 2) * dpr, cy = (b.top + b.height / 2) * dpr;
+    const R = Math.max(210, Math.min(380, Math.min(innerWidth, innerHeight) * .46)) * dpr * (1 + k * .05);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    for (const ry of rays) {
+      const a = ry.a + rot, L = R * ry.len * (1 + .045 * Math.sin(t * ry.sp + ry.ph));
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const x1 = cx + ca * R * .1, y1 = cy + sa * R * .1, x2 = cx + ca * L, y2 = cy + sa * L;
+      const g = ctx.createLinearGradient(x1, y1, x2, y2);
+      g.addColorStop(0, "rgba(200,200,198,0)");
+      g.addColorStop(.35, "rgba(200,200,198," + ry.al * .6 + ")");
+      g.addColorStop(1, "rgba(200,200,198," + ry.al + ")");
+      ctx.strokeStyle = g; ctx.lineWidth = .9 * dpr;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      if (ry.dot) {
+        ctx.fillStyle = "rgba(170,170,168," + (.45 + .3 * (.55 + .45 * Math.sin(t * 1.1 + ry.ph))) + ")";
+        ctx.beginPath(); ctx.arc(x2, y2, ry.r * dpr, 0, 6.283); ctx.fill();
+      }
+      for (const md of ry.mids) {
+        const d = L * md.p;
+        ctx.fillStyle = "rgba(160,160,158," + (.3 + .3 * Math.sin(t * .9 + md.ph) ** 2) + ")";
+        ctx.beginPath(); ctx.arc(cx + ca * d, cy + sa * d, md.r * dpr, 0, 6.283); ctx.fill();
+      }
+    }
+    for (const s of specks) {
+      const a = s.a - rot * .6, d = R * s.d;
+      ctx.fillStyle = "rgba(150,150,148," + (.18 + .2 * Math.sin(t * .7 + s.ph) ** 2) + ")";
+      ctx.beginPath(); ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, s.r * dpr, 0, 6.283); ctx.fill();
+    }
+    if (!still) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  if (still) addEventListener("resize", () => requestAnimationFrame(frame));
+}
+}
+</script>
+</body></html>
