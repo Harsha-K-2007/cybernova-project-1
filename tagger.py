@@ -54,7 +54,8 @@ def type_from_name(table, column):
     if joined in ("card", "cardno", "cardnum", "cardnumber", "creditcard", "debitcard",
                   "creditcardnumber", "debitcardnumber"):
         return "CARD"
-    if joined in ("account", "accountno", "accountnum", "accountnumber", "accno", "acctno"):
+    if joined in ("account", "accountno", "accountnum", "accountnumber", "accno", "acctno") or \
+            joined.endswith(("accountno", "accountnumber")):
         return "ACCOUNT"
     if has("upi", "vpa"):
         return "UPI"
@@ -65,7 +66,7 @@ def type_from_name(table, column):
     if joined in ("creditscore", "cibil", "cibilscore"):
         return "CREDIT_SCORE"
     if has("emi") or (has("loan") and has("amount", "amt")) or (
-            t & {"loan", "loans"} and has("amount", "amt", "principal")):
+            t & {"loan", "loans"} and has("amount", "amt", "principal", "outstanding")):
         return "LOAN"
     if t & {"transaction", "transactions", "txn", "txns"} or has("txn", "transaction"):
         if has("amount", "amt"):
@@ -81,8 +82,9 @@ def type_from_name(table, column):
     if has("address", "addr"):
         return "ADDRESS"
     if joined in ("customername", "nomineename", "holdername", "fullname",
-                  "firstname", "lastname") or (
-            joined == "name" and t & {"customer", "customers", "users", "nominees"}):
+                  "firstname", "lastname", "beneficiaryname") or (
+            joined == "name" and t & {"customer", "customers", "users", "nominees",
+                                      "employee", "employees", "beneficiary", "beneficiaries"}):
         return "NAME"
     return None
 

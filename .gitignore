@@ -1,5 +1,16 @@
+# local databases (rebuilt on first run)
 bank.db
+site.db
+auth.db
+audit.db
+# secrets the server generates for itself
+.masking_key
+.flask_key
+.env
+# python
 __pycache__/
 *.pyc
-.env
 .venv/
+# os / editors
+.DS_Store
+Thumbs.db

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CyberNova | Account statement</title>
+<style>
+:root{--bg:#eef1f5;--paper:#fff;--tx:#14213d;--mu:#6b778c;--ln:#e3e8ef;--ac:#0f6e56;--soft:#f3f6f9}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1220;--paper:#141d30;--tx:#e8edf5;--mu:#9aa6bb;--ln:#2a3650;--soft:#1b2640;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 system-ui,sans-serif}
+button,select{font:inherit;color:var(--tx);background:var(--paper);border:1px solid var(--ln);border-radius:8px;padding:8px 12px;cursor:pointer}
+.bar{background:#121d31;color:#fff;padding:12px 20px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}.bar b{letter-spacing:.08em;margin-right:auto}
+.bar button{background:#1e3a44;color:#fff;border-color:#2c5260}#menu{position:absolute;right:0;top:40px;background:var(--paper);color:var(--tx);border:1px solid var(--ln);border-radius:10px;padding:6px;width:230px;z-index:3}
+#menu button{display:block;width:100%;text-align:left;border:0;background:none;color:var(--tx)}#menu small{display:block;padding:4px 8px;color:var(--mu)}
+.sheet{max-width:900px;margin:22px auto;background:var(--paper);border:1px solid var(--ln);border-radius:12px;padding:30px}
+.top{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;border-bottom:2px solid var(--ac);padding-bottom:14px}
+.top h1{margin:0;font-size:22px}.top .r{text-align:right;color:var(--mu);font-size:13px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin:18px 0}
+h2{font-size:12px;letter-spacing:.12em;color:var(--mu);margin:0 0 8px;text-transform:uppercase}
+dl{margin:0;display:grid;grid-template-columns:120px 1fr;gap:5px 10px}dt{color:var(--mu)}dd{margin:0;overflow-wrap:anywhere}.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:6px 0 20px}.sum div{background:var(--soft);border-radius:10px;padding:12px}.sum span{display:block;color:var(--mu);font-size:12px}.sum b{font-size:18px}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{padding:9px 8px;border-bottom:1px solid var(--ln);text-align:left;white-space:nowrap}th{font-size:12px;color:var(--mu);text-transform:uppercase;letter-spacing:.05em}.n{text-align:right}
+.dr{color:#b3261e}.cr{color:var(--ac)}.foot{margin-top:22px;color:var(--mu);font-size:12px;border-top:1px solid var(--ln);padding-top:12px}.err{color:#b3261e;text-align:center;padding:40px}
+@media print{.bar{display:none}body{background:#fff}.sheet{border:0;margin:0;max-width:none}}
+</style></head><body>
+<div class="bar"><b>◇ CYBERNOVA BANK</b><span id="who"></span><button id="tg">Hide sensitive</button><button onclick="print()">Print</button>
+<span style="position:relative"><button id="rq">Staff access ▾</button><div id="menu" hidden></div></span><a id="cons" href="/console" hidden style="color:#fff">Staff console</a><button id="out">Sign out</button></div>
+<div class="sheet" id="sheet"><p class="err" id="load">Loading your statement…</p></div>
+<script>
+const $=i=>document.getElementById(i);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const m=n=>"₹"+Number(n).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
+const dt=s=>new Date(s.replace(" ","T")).toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"});
+let D,S,hide=false;
+const mk=(v,keep=4)=>hide?String(v).replace(/[A-Za-z0-9](?=(?:[^A-Za-z0-9]*[A-Za-z0-9]){4})/g,"•"):v;
+async function j(url,body){const r=await fetch(url,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+if(r.status===401){location.href="/";throw 0}const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Something went wrong.");return d}
+function draw(){const i=D.info,rows=D.transactions;
+$("sheet").innerHTML=`<div class="top"><div><h1>Account statement</h1><div style="color:var(--mu)">CyberNova Bank · ${esc(i.branch_name)} · IFSC <span class="mono">${esc(i.ifsc)}</span></div></div>
+<div class="r">Customer ref <b class="mono">${esc(D.customer_ref)}</b><br>Statement period ${D.period_from?dt(D.period_from)+" – "+dt(D.period_to):"No activity"}<br>Generated ${new Date().toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"})}</div></div>
+<div class="two"><div><h2>Account holder</h2><dl><dt>Name</dt><dd><b>${esc(i.name)}</b></dd><dt>Address</dt><dd>${esc(i.address)}, ${esc(i.city)}</dd><dt>Email</dt><dd>${esc(i.email)}</dd><dt>Phone</dt><dd class="mono">${esc(mk(i.phone))}</dd><dt>Date of birth</dt><dd>${esc(i.dob)}</dd><dt>PAN</dt><dd class="mono">${esc(mk(i.pan))}</dd><dt>Aadhaar</dt><dd class="mono">${esc(mk(i.aadhaar))}</dd></dl></div>
+<div><h2>Account details</h2><dl><dt>Account no.</dt><dd class="mono">${esc(mk(i.account_no))}</dd><dt>Type</dt><dd>${esc(i.account_type)}</dd><dt>Status</dt><dd>${esc(i.status)}</dd><dt>Opened on</dt><dd>${esc(i.opened_on)}</dd><dt>Debit card</dt><dd class="mono">${esc(mk(i.card_no||"-"))}</dd><dt>Card expiry</dt><dd class="mono">${esc(i.expiry||"-")}</dd></dl></div></div>
+<div class="sum"><div><span>Opening balance</span><b>${m(D.opening_balance)}</b></div><div><span>Total credits</span><b class="cr">${m(D.total_credits)}</b></div><div><span>Total debits</span><b class="dr">${m(D.total_debits)}</b></div><div><span>Closing balance</span><b>${m(D.closing_balance)}</b></div></div>
+<h2>Transactions</h2><div class="scroll"><table><tr><th>Date</th><th>Description</th><th>Channel</th><th>Reference</th><th class="n">Debit</th><th class="n">Credit</th><th class="n">Balance</th></tr>
+${rows.map(t=>`<tr><td>${dt(t.txn_date)}</td><td>${esc(t.merchant)}</td><td>${esc(t.channel)}</td><td class="mono">${esc(t.reference_no.slice(-8))}</td><td class="n dr">${t.txn_type==="debit"?m(t.amount):""}</td><td class="n cr">${t.txn_type==="credit"?m(t.amount):""}</td><td class="n">${m(t.balance_after)}</td></tr>`).join("")||"<tr><td colspan=7>No transactions.</td></tr>"}</table></div>
+${D.loans.length?`<h2 style="margin-top:22px">Loans</h2><div class="scroll"><table><tr><th>Type</th><th class="n">Principal</th><th class="n">Outstanding</th><th class="n">Rate</th><th>Status</th></tr>${D.loans.map(l=>`<tr><td>${esc(l.loan_type)}</td><td class="n">${m(l.principal)}</td><td class="n">${m(l.outstanding)}</td><td class="n">${l.interest_rate}%</td><td>${esc(l.status)}</td></tr>`).join("")}</table></div>`:""}
+<div class="foot">This statement shows only your own records. All data in this demo is synthetic. Every view is recorded in the audit log.</div>`}
+function menu(){const rk={user:0,manager:1,admin:2};
+$("menu").innerHTML="<small>Staff roles need admin approval.</small>"+["manager","admin"].map(r=>{const open=rk[r]<=rk[S.role],p=S.pending.includes(r);
+return `<button data-r="${r}" ${open?"disabled":""}>${r[0].toUpperCase()+r.slice(1)}${open?" · granted":p?" · request pending":" · Request access"}</button>`}).join("")}
+$("rq").onclick=()=>$("menu").hidden=!$("menu").hidden;
+$("menu").onclick=async e=>{const b=e.target.closest("button");if(!b||b.disabled)return;try{await j("/api/access/request",{role:b.dataset.r});S=await j("/api/session");menu();alert("Request sent to the admin.")}catch(x){alert(x.message)}};
+$("tg").onclick=()=>{hide=!hide;$("tg").textContent=hide?"Show sensitive":"Hide sensitive";draw()};
+$("out").onclick=async()=>{await j("/api/logout",{});location.href="/"};
+(async()=>{try{S=await j("/api/session");$("who").textContent=S.login_id;$("cons").hidden=S.role==="user";menu();D=await j("/api/me/statement");draw()}catch(e){if(e)$("sheet").innerHTML="<p class='err'>"+esc(e.message)+"</p>"}})();
+</script></body></html>

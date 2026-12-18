@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from tagger import PATTERNS
 
 DB_PATH = "audit.db"
-ROLES = ("user", "manager", "admin")
+ROLES = ("user", "manager", "admin", "support_agent", "auditor")
 
 
 def scrub_sql(sql):
@@ -64,7 +64,7 @@ def get_logs(viewer_role, viewer_team=None, user=None, date=None, limit=100, db_
     if viewer_role == "manager" and viewer_team:
         where.append("team = ?")
         args.append(viewer_team)
-    elif viewer_role != "admin":
+    elif viewer_role not in ("admin", "auditor"):
         raise PermissionError("Not allowed to view the audit log")
     if user:
         where.append("user = ?")

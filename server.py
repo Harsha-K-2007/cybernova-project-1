@@ -1,0 +1,442 @@
+"""CyberNova website server.   Run:  python server.py   then open http://127.0.0.1:5000
+
+Request flow for every staff query (the logic behind the console):
+    login (accounts.py)  ->  role from the server-side session, never from the browser
+    -> leakguard.check() refuse filters/aliases on columns the role cannot see in full
+    -> db.run_query()    read-only SQL with ? placeholders
+    -> tagger            which columns are sensitive (detected once at start-up)
+    -> policies          what the viewing role may see for each sensitivity level
+    -> masking.mask_row  apply SHOW / PARTIAL / HASH / REDACT row by row
+    -> audit.log_query   one audit entry per query, including failures
+Customers never go through masking: they only get their own rows, selected by the
+customer_id stored in their session.
+"""
+import os
+import re
+import secrets
+from datetime import date, datetime
+from pathlib import Path
+
+BASE = Path(__file__).parent
+
+# ---- settings (must be set before masking/db are imported) -------------------------------------
+os.environ.setdefault("DB_PATH", str(BASE / "site.db"))
+os.environ.setdefault("AUTH_DB", str(BASE / "auth.db"))
+
+
+def _persistent_secret(env_name, filename):
+    """Use the environment variable if set; otherwise create a random secret once and keep it
+    in a git-ignored file, so sessions and hashes survive restarts."""
+    if os.environ.get(env_name):
+        return os.environ[env_name]
+    f = BASE / filename
+    if not f.exists():
+        f.write_text(secrets.token_hex(32))
+    return f.read_text().strip()
+
+
+os.environ["MASKING_SECRET_KEY"] = _persistent_secret("MASKING_SECRET_KEY", ".masking_key")
+
+import accounts  # noqa: E402
+import audit  # noqa: E402
+import db  # noqa: E402
+import leakguard  # noqa: E402
+import masking  # noqa: E402
+import policies  # noqa: E402
+import seed  # noqa: E402
+import site_db  # noqa: E402
+from flask import Flask, jsonify, redirect, request, send_from_directory, session  # noqa: E402
+from tagger import detect_tags  # noqa: E402
+
+audit.DB_PATH = os.environ.get("AUDIT_DB", str(BASE / "audit.db"))
+
+app = Flask(__name__, static_folder=None)
+app.config.update(
+    SECRET_KEY=_persistent_secret("FLASK_SECRET_KEY", ".flask_key"),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Strict",
+    SESSION_COOKIE_SECURE=os.environ.get("HTTPS_ONLY") == "1",
+    PERMANENT_SESSION_LIFETIME=60 * 60 * 8,
+)
+WEB = BASE / "web"
+
+# ---- start-up: databases + tagging ---------------------------------------------------------------
+site_db.build_site_db()
+accounts.init_auth()
+_SCHEMA = db.get_schema()
+TAGS = detect_tags(_SCHEMA, {t: db.get_sample_rows(t, 50) for t in _SCHEMA})
+
+# Staff need to recognise a customer, so a name is shown to every staff role. The tagger still
+# labels it as personal data; this is the one deliberate display override.
+STAFF_TABLES = ("customers", "accounts", "cards")
+COLTAGS = {c: t for (tb, c), t in TAGS.items() if tb in STAFF_TABLES}
+COLTAGS["name"] = {**COLTAGS["name"], "level": "INTERNAL",
+                   "reason": "staff must identify the customer (display override)"}
+COL_TABLE = {c: tb for (tb, c) in TAGS if tb in STAFF_TABLES}
+
+FIELDS = [("Customer name", "name"), ("Card number", "card_no"), ("Aadhaar", "aadhaar"),
+          ("PAN", "pan"), ("Phone", "phone"), ("Account balance", "balance")]
+ACTION_LABEL = {"SHOW": "Full", "PARTIAL": "Last 4", "HASH": "Hashed", "REDACT": "Hidden"}
+
+STAFF_SQL = (
+    "SELECT c.customer_id, c.name, c.phone, c.pan, c.aadhaar, a.account_no, a.balance, "
+    "k.card_no, a.status FROM customers c JOIN accounts a ON a.customer_id = c.customer_id "
+    "LEFT JOIN cards k ON k.account_id = a.account_id")
+
+
+def display_id(customer_id):
+    return f"CN-{1000 + customer_id}"
+
+
+# ---- helpers ---------------------------------------------------------------------------------
+def me():
+    u = session.get("user")
+    if not u:
+        return None
+    row = accounts.get_user(u)          # role is re-read every request, so approvals apply at once
+    if not row:
+        session.clear()
+        return None
+    view = session.get("view")
+    if view not in ("manager", "admin") or accounts.RANK[view] > accounts.RANK[row["role"]]:
+        view = row["role"]
+    return {**row, "view": view}
+
+
+def team_of(u):
+    return "hq" if u["role"] == "admin" else "main"
+
+
+def log(u, sql, masked=(), status="allowed", reason=None):
+    audit.log_query(u["login_id"], u["role"], sql, masked, status=status, reason=reason,
+                    team=team_of(u))
+
+
+def api(f):
+    """Login required; JSON bodies only (blocks cross-site form posts)."""
+    from functools import wraps
+
+    @wraps(f)
+    def wrapper(*a, **kw):
+        u = me()
+        if not u:
+            return jsonify(error="Please sign in."), 401
+        if request.method == "POST" and not request.is_json:
+            return jsonify(error="JSON required."), 415
+        return f(u, *a, **kw)
+    return wrapper
+
+
+def staff(min_view="manager"):
+    def deco(f):
+        from functools import wraps
+
+        @wraps(f)
+        @api
+        def wrapper(u, *a, **kw):
+            if u["role"] == "user" or accounts.RANK[u["view"]] < accounts.RANK[min_view]:
+                return jsonify(error="Not allowed for your role."), 403
+            return f(u, *a, **kw)
+        return wrapper
+    return deco
+
+
+@app.after_request
+def headers(resp):
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+# ---- pages -----------------------------------------------------------------------------------
+@app.get("/")
+def home():
+    u = me()
+    if u:
+        return redirect("/console" if u["role"] != "user" else "/statement")
+    return send_from_directory(WEB, "login.html")
+
+
+@app.get("/console")
+def console_page():
+    u = me()
+    if not u:
+        return redirect("/")
+    if u["role"] == "user":
+        return redirect("/statement")
+    return send_from_directory(WEB, "console.html")
+
+
+@app.get("/statement")
+def statement_page():
+    u = me()
+    if not u:
+        return redirect("/")
+    if u["customer_id"] is None:
+        return redirect("/console")
+    return send_from_directory(WEB, "statement.html")
+
+
+# ---- auth ------------------------------------------------------------------------------------
+def _audit_failed_signin(login_id, reason):
+    """Log failed sign-ins only for IDs that exist, so random text typed into the ID box
+    (sometimes a password) never reaches the audit log."""
+    row = accounts.get_user(login_id)
+    if row:
+        audit.log_query(row["login_id"], row["role"], "EVENT sign-in", status="blocked",
+                        reason=reason, team=team_of(row))
+
+
+@app.post("/api/login")
+def login():
+    if not request.is_json:
+        return jsonify(error="JSON required."), 415
+    body = request.get_json(silent=True) or {}
+    login_id, password = str(body.get("login_id", "")).strip()[:40], str(body.get("password", ""))[:200]
+    try:
+        user = accounts.verify(login_id, password)
+    except PermissionError as e:
+        _audit_failed_signin(login_id, "locked out")
+        return jsonify(error=str(e)), 429
+    if not user:
+        _audit_failed_signin(login_id, "wrong password")
+        return jsonify(error="Wrong login ID or password."), 401
+    session.clear()
+    session.permanent = True
+    session["user"] = user["login_id"]
+    log(user, "EVENT sign-in")
+    return jsonify(ok=True, redirect="/console" if user["role"] != "user" else "/statement")
+
+
+@app.post("/api/logout")
+def logout():
+    u = me()
+    if u:
+        log(u, "EVENT sign-out")
+    session.clear()
+    return jsonify(ok=True)
+
+
+@app.get("/api/session")
+@api
+def session_info(u):
+    mine = accounts.pending_requests(u["login_id"])
+    out = {"login_id": u["login_id"], "role": u["role"], "view": u["view"],
+           "has_statement": u["customer_id"] is not None,
+           "pending": [r["requested_role"] for r in mine]}
+    if u["view"] == "admin":
+        out["requests"] = accounts.pending_requests()
+    return jsonify(out)
+
+
+@app.post("/api/view")
+@staff()
+def set_view(u):
+    role = (request.get_json(silent=True) or {}).get("role")
+    if role not in ("manager", "admin") or accounts.RANK[role] > accounts.RANK[u["role"]]:
+        return jsonify(error="That role is locked. Request access first."), 403
+    session["view"] = role
+    log(u, f"EVENT switch view to {role}")
+    return jsonify(ok=True)
+
+
+@app.post("/api/access/request")
+@api
+def access_request(u):
+    role = (request.get_json(silent=True) or {}).get("role")
+    try:
+        accounts.request_access(u["login_id"], role)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    log(u, f"EVENT requested {role} access")
+    return jsonify(ok=True)
+
+
+@app.post("/api/access/decide")
+@staff("admin")
+def access_decide(u):
+    body = request.get_json(silent=True) or {}
+    try:
+        r = accounts.decide(int(body.get("id", 0)), bool(body.get("approve")), u["login_id"])
+    except (ValueError, TypeError) as e:
+        return jsonify(error=str(e)), 400
+    log(u, f"EVENT {'approved' if body.get('approve') else 'denied'} {r['requested_role']} "
+           f"access for {r['login_id']}")
+    return jsonify(ok=True)
+
+
+# ---- staff console ---------------------------------------------------------------------------
+@app.get("/api/staff/customers")
+@staff()
+def staff_customers(u):
+    q = request.args.get("q", "").strip()[:60]
+    status = request.args.get("status", "All")
+    where, params = [], []
+    if q:
+        m = re.fullmatch(r"(?i)cn-?(\d+)", q)
+        if m:
+            where.append("c.customer_id = ?")
+            params.append(int(m.group(1)) - 1000)
+        else:
+            where.append("c.name LIKE ?")
+            params.append(f"%{q}%")
+    if status in ("active", "dormant", "blocked"):
+        where.append("a.status = ?")
+        params.append(status)
+    sql = STAFF_SQL + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY c.customer_id"
+    view = u["view"]
+    try:
+        leakguard.check(sql, view, COLTAGS)
+        cols, rows = db.run_query(sql, params)
+        policy = policies.get_policy(view)
+        out, masked = [], set()
+        for row in rows:
+            raw = dict(zip(cols, row))
+            m = masking.mask_row(raw, view, COLTAGS, policy)
+            for c in raw:
+                if c in COLTAGS and m[c] != raw[c]:
+                    masked.add(f"{COL_TABLE[c]}.{c}")
+            m["display_id"] = display_id(raw["customer_id"])
+            out.append(m)
+        log(u, sql, sorted(masked))
+        return jsonify(rows=out, masked=sorted(masked), view=view)
+    except leakguard.LeakGuardError as e:
+        log(u, sql, status="blocked", reason=str(e))
+        return jsonify(error=str(e)), 400
+    except Exception as e:                                   # never show raw errors to the browser
+        log(u, sql, status="error", reason=str(e))
+        return jsonify(error="The query failed."), 500
+
+
+@app.get("/api/staff/audit")
+@staff()
+def staff_audit(u):
+    view = u["view"]
+    rows = audit.get_logs(view, "main" if view == "manager" else None, limit=200)
+    return jsonify(rows=rows, view=view)
+
+
+@app.get("/api/staff/policies")
+@staff()
+def staff_policies(u):
+    roles = ["user", "manager", "admin"]
+    rows = []
+    for label, col in FIELDS:
+        tag = COLTAGS[col]
+        cells = {"user": "Own data only"}
+        for r in ("manager", "admin"):
+            cells[r] = ACTION_LABEL[policies.get_action(r, tag["level"])]
+        rows.append({"field": label, "type": tag["type"], "level": tag["level"],
+                     "reason": tag["reason"], **cells})
+    return jsonify(roles=roles, rows=rows)
+
+
+@app.get("/api/staff/users")
+@staff("admin")
+def staff_users(u):
+    return jsonify(users=accounts.list_users())
+
+
+def _clean(body, key, pattern, msg, maxlen=80):
+    v = str(body.get(key, "")).strip()
+    if not v or len(v) > maxlen or (pattern and not re.fullmatch(pattern, v)):
+        raise ValueError(msg)
+    return v
+
+
+@app.post("/api/staff/users")
+@staff("admin")
+def staff_create_user(u):
+    b = request.get_json(silent=True) or {}
+    try:
+        name = _clean(b, "name", r"[A-Za-z][A-Za-z .'-]{1,59}", "Enter the customer's full name.")
+        email = _clean(b, "email", r"[^@\s]+@[^@\s]+\.[^@\s]+", "Enter a valid email address.")
+        phone = _clean(b, "phone", r"[6-9]\d{9}", "Phone must be 10 digits starting with 6 to 9.")
+        dob = _clean(b, "dob", r"\d{4}-\d{2}-\d{2}", "Enter the date of birth.")
+        try:
+            born = datetime.strptime(dob, "%Y-%m-%d").date()
+        except ValueError:
+            raise ValueError("Enter a real date of birth.")
+        today = date.today()
+        age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+        if born > today or age < 18:
+            raise ValueError("The customer must be at least 18.")
+        address = _clean(b, "address", None, "Enter the address.", 120)
+        city = _clean(b, "city", r"[A-Za-z .'-]{2,40}", "Enter the city.")
+        pan = _clean(b, "pan", r"[A-Z]{5}\d{4}[A-Z]", "PAN looks like ABCPK1234F.").upper()
+        aadhaar_digits = re.sub(r"[ -]", "", str(b.get("aadhaar", "")))
+        if not re.fullmatch(r"[2-9]\d{11}", aadhaar_digits) or not seed.verhoeff_valid(aadhaar_digits):
+            raise ValueError("Aadhaar must be 12 digits with a valid check digit.")
+        aadhaar = f"{aadhaar_digits[:4]} {aadhaar_digits[4:8]} {aadhaar_digits[8:]}"
+        try:
+            opening = round(float(b.get("opening_balance") or 0), 2)
+        except (TypeError, ValueError):
+            raise ValueError("Opening balance must be a number.")
+        if not 0 <= opening <= 10_000_000:
+            raise ValueError("Opening balance must be between 0 and 1,00,00,000.")
+        password = (b.get("password") or "").strip() or None
+        if password and len(password) < 8:
+            raise ValueError("Password must be at least 8 characters.")
+        _, taken = db.run_query("SELECT COUNT(*) FROM customers WHERE pan = ? OR aadhaar = ?",
+                                (pan, aadhaar))
+        if taken[0][0]:
+            raise ValueError("A customer with that PAN or Aadhaar already exists.")
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    cid = site_db.add_customer(name, email, phone, dob, address, city, pan, aadhaar, opening)
+    login_id, password = accounts.create_user(cid, password)
+    log(u, f"EVENT created customer {display_id(cid)} and login {login_id}")
+    return jsonify(ok=True, login_id=login_id, password=password, customer_id=display_id(cid))
+
+
+# ---- customer statement (own data only) -----------------------------------------------------
+@app.get("/api/me/statement")
+@api
+def my_statement(u):
+    cid = u["customer_id"]                      # from the server-side session, never from the request
+    if cid is None:
+        return jsonify(error="No customer profile is linked to this login."), 404
+    sql_info = ("SELECT c.name, c.email, c.phone, c.dob, c.address, c.city, c.pan, c.aadhaar, "
+                "c.created_on, b.branch_name, b.ifsc, a.account_id, a.account_no, a.account_type, "
+                "a.balance, a.opened_on, a.status, k.card_no, k.expiry, k.card_type "
+                "FROM customers c JOIN accounts a ON a.customer_id = c.customer_id "
+                "JOIN branches b ON b.branch_id = c.branch_id "
+                "LEFT JOIN cards k ON k.account_id = a.account_id WHERE c.customer_id = ?")
+    sql_txn = ("SELECT t.txn_date, t.merchant, t.channel, t.txn_type, t.amount, t.reference_no, "
+               "t.status FROM transactions t JOIN accounts a ON a.account_id = t.account_id "
+               "WHERE a.customer_id = ? ORDER BY t.txn_date, t.txn_id")
+    sql_loans = ("SELECT loan_type, principal, outstanding, interest_rate, status FROM loans "
+                 "WHERE customer_id = ?")
+    try:
+        c, rows = db.run_query(sql_info, (cid,))
+        info = dict(zip(c, rows[0]))
+        c, rows = db.run_query(sql_txn, (cid,))
+        txns = [dict(zip(c, r)) for r in rows]
+        c, rows = db.run_query(sql_loans, (cid,))
+        loans = [dict(zip(c, r)) for r in rows]
+    except Exception as e:
+        log(u, sql_info, status="error", reason=str(e))
+        return jsonify(error="The statement could not be loaded."), 500
+    # running balance, worked backwards from today's balance
+    delta = sum(t["amount"] if t["txn_type"] == "credit" else -t["amount"] for t in txns)
+    opening = round(info["balance"] - delta, 2)
+    run = opening
+    for t in txns:
+        run += t["amount"] if t["txn_type"] == "credit" else -t["amount"]
+        t["balance_after"] = round(run, 2)
+    info.pop("account_id")
+    log(u, sql_info)
+    log(u, sql_txn)
+    return jsonify(customer_ref=display_id(cid), info=info, transactions=txns, loans=loans,
+                   opening_balance=opening, closing_balance=info["balance"],
+                   total_credits=round(sum(t["amount"] for t in txns if t["txn_type"] == "credit"), 2),
+                   total_debits=round(sum(t["amount"] for t in txns if t["txn_type"] == "debit"), 2),
+                   period_from=txns[0]["txn_date"][:10] if txns else None,
+                   period_to=txns[-1]["txn_date"][:10] if txns else None)
+
+
+if __name__ == "__main__":
+    app.run(host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 5000)),
+            debug=False)

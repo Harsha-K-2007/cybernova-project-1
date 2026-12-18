@@ -1,0 +1,164 @@
+"""Logins, roles and access requests. Stored in auth.db, separate from the bank data,
+so password hashes never appear in the tables the tagger and masking layer read.
+
+Only the 14 demo logins below exist at first (10 users, 3 managers, 1 admin). An admin can
+add more with create_user(). Passwords are stored as salted PBKDF2-SHA256 hashes.
+"""
+import os
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import closing
+from pathlib import Path
+
+from werkzeug.security import check_password_hash, generate_password_hash
+
+AUTH_DB = os.environ.get("AUTH_DB", str(Path(__file__).parent / "auth.db"))
+RANK = {"user": 0, "manager": 1, "admin": 2}
+
+# (login_id, password_hash, role, customer_id). Plain-text demo passwords are in README_website.md.
+DEMO_USERS = [
+    ('user01', 'pbkdf2:sha256:1000000$i3GPrsEr7cjUgT7v$18756747767ea677017fd51d7eca3f61e3bbe419626e811ab039a667662787ed', 'user', 1),
+    ('user02', 'pbkdf2:sha256:1000000$15UWrj0Irt5y8MMi$406f10a530dd25c1a93260505f2687bc47744439cc66ffe04b0d9e006f88ba66', 'user', 2),
+    ('user03', 'pbkdf2:sha256:1000000$Zp1nwZzM6nQX4k5D$2309e376ea07a59fa7163830b187560305cc5e4fc8c1d90e978ddc2d289ff7e1', 'user', 3),
+    ('user04', 'pbkdf2:sha256:1000000$6y63rJGVeXeSvCy5$168915fdab125e385d47fc233192e696d8d5c3e7832c14001635d29d67fd9522', 'user', 4),
+    ('user05', 'pbkdf2:sha256:1000000$w9m4wnx2AREdc5xS$0fdf6dadbc04f41d965e1cd8b083186f32a61d206a90a9c3f32e015453459d91', 'user', 5),
+    ('user06', 'pbkdf2:sha256:1000000$NlZGvwEVYwOuOHzt$6eeaad9dea3dd2859a502833781586d1087b3a8629d3767c23b02557be07e1fa', 'user', 6),
+    ('user07', 'pbkdf2:sha256:1000000$lsL37BS53IDF17P7$3f0a601da009e2522fab078c7778158db10b3387378b8f696ae9df84a2c4669f', 'user', 7),
+    ('user08', 'pbkdf2:sha256:1000000$DOuPUn86AXo8mrk0$ef6075750fe69692da1beae8049045abcbc8d18d0e7453556b5e0bce0442da92', 'user', 8),
+    ('user09', 'pbkdf2:sha256:1000000$yZugyFv8QLeoYxfF$f7716d7b3e8ada260ed851a89277c3e19bd7c62c2206404819b2088bd7b6a110', 'user', 9),
+    ('user10', 'pbkdf2:sha256:1000000$tMScNTtnoy8CkiHD$61de7d113d12bb161c5a20098c62906a7041a57fe22cf4c8088baa004ea740d2', 'user', 10),
+    ('manager01', 'pbkdf2:sha256:1000000$zCx9JV6yMCQxBpg2$98beba4bedf21245ab1473da99dbe55cfed180208647e2dcf4ccb0698bc7fbe4', 'manager', None),
+    ('manager02', 'pbkdf2:sha256:1000000$EdXiy1LAaa0cIDz9$b103d97080c1cdf3c8a7a3549d3910369c09c3a27f396250106d38e0cc1c0abc', 'manager', None),
+    ('manager03', 'pbkdf2:sha256:1000000$rDnNMIGfcbn1zRf2$38c3757633367ae7b2a13f9f3384786096a77cf1a3424384bd301c512d8525bf', 'manager', None),
+    ('admin01', 'pbkdf2:sha256:1000000$KvrmpQ2pGxhkgK1g$21947c02fa738313bccbf942773dd7111520d684902660c970d805ca6ba51100', 'admin', None),
+]
+
+def _connect():
+    con = sqlite3.connect(AUTH_DB, timeout=10)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    return con
+
+
+def init_auth():
+    """Create tables and load the demo logins the first time."""
+    with closing(_connect()) as con, con:
+        con.execute("""CREATE TABLE IF NOT EXISTS users(
+            login_id TEXT PRIMARY KEY, password_hash TEXT NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('user','manager','admin')),
+            customer_id INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS access_requests(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            login_id TEXT NOT NULL REFERENCES users(login_id),
+            requested_role TEXT NOT NULL CHECK(requested_role IN ('manager','admin')),
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending','approved','denied')),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            decided_by TEXT, decided_at TEXT)""")
+        if con.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
+            con.executemany("INSERT INTO users(login_id,password_hash,role,customer_id) VALUES(?,?,?,?)",
+                            DEMO_USERS)
+
+
+# ---- sign in (with a simple lock-out so passwords cannot be guessed quickly) ----------------
+_FAILS = {}          # login_id -> (count, locked_until)
+MAX_FAILS, LOCK_SECONDS, MAX_TRACKED = 5, 60, 5000
+
+
+def verify(login_id, password):
+    """Return the user row as a dict, or None. Same answer for unknown ID and wrong password."""
+    now = time.time()
+    count, until = _FAILS.get(login_id, (0, 0))
+    if until > now:
+        raise PermissionError(f"Too many attempts. Try again in {int(until - now) + 1} seconds.")
+    with closing(_connect()) as con:
+        row = con.execute("SELECT * FROM users WHERE login_id = ?", (login_id,)).fetchone()
+    # always run one hash check so unknown IDs take the same time as wrong passwords
+    dummy = DEMO_USERS[0][1]
+    ok = check_password_hash(row["password_hash"] if row else dummy, password or "")
+    if row and ok:
+        _FAILS.pop(login_id, None)
+        return {k: row[k] for k in ("login_id", "role", "customer_id")}
+    count += 1
+    if len(_FAILS) >= MAX_TRACKED and login_id not in _FAILS:     # random IDs must not grow memory forever
+        for k in [k for k, (_, u) in _FAILS.items() if u <= now]:
+            del _FAILS[k]
+        while len(_FAILS) >= MAX_TRACKED:
+            del _FAILS[next(iter(_FAILS))]
+    _FAILS[login_id] = (count, now + LOCK_SECONDS if count >= MAX_FAILS else 0)
+    return None
+
+
+def get_user(login_id):
+    with closing(_connect()) as con:
+        row = con.execute("SELECT login_id, role, customer_id FROM users WHERE login_id = ?",
+                          (login_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def list_users():
+    with closing(_connect()) as con:
+        return [dict(r) for r in con.execute(
+            "SELECT login_id, role, customer_id, created_at FROM users ORDER BY rowid")]
+
+
+def create_user(customer_id, password=None):
+    """Admin creates a customer login. Returns (login_id, password). A password is
+    generated when none is given and is shown to the admin once, never stored in clear."""
+    password = password or secrets.token_urlsafe(9)
+    if len(password) < 8:
+        raise ValueError("Password must be at least 8 characters.")
+    with closing(_connect()) as con, con:
+        n = con.execute("SELECT COUNT(*) FROM users WHERE role='user'").fetchone()[0] + 1
+        login_id = f"user{n:02d}"
+        while con.execute("SELECT 1 FROM users WHERE login_id=?", (login_id,)).fetchone():
+            n += 1
+            login_id = f"user{n:02d}"
+        con.execute("INSERT INTO users(login_id,password_hash,role,customer_id) VALUES(?,?,?,?)",
+                    (login_id, generate_password_hash(password, method="pbkdf2:sha256"),
+                     "user", customer_id))
+    return login_id, password
+
+
+# ---- access requests -----------------------------------------------------------------------
+def request_access(login_id, role):
+    u = get_user(login_id)
+    if role not in ("manager", "admin") or not u or RANK[role] <= RANK[u["role"]]:
+        raise ValueError("That role is not available to request.")
+    with closing(_connect()) as con, con:
+        if con.execute("SELECT 1 FROM access_requests WHERE login_id=? AND requested_role=? "
+                       "AND status='pending'", (login_id, role)).fetchone():
+            raise ValueError("You already have a pending request for that role.")
+        con.execute("INSERT INTO access_requests(login_id, requested_role) VALUES(?,?)",
+                    (login_id, role))
+
+
+def pending_requests(login_id=None):
+    q = ("SELECT r.id, r.login_id, r.requested_role, r.created_at, u.role AS current_role "
+         "FROM access_requests r JOIN users u USING(login_id) WHERE r.status='pending'")
+    args = ()
+    if login_id:
+        q += " AND r.login_id = ?"
+        args = (login_id,)
+    with closing(_connect()) as con:
+        return [dict(r) for r in con.execute(q + " ORDER BY r.id", args)]
+
+
+def decide(request_id, approve, admin_login):
+    with closing(_connect()) as con, con:
+        r = con.execute("SELECT * FROM access_requests WHERE id=? AND status='pending'",
+                        (request_id,)).fetchone()
+        if not r:
+            raise ValueError("Request not found or already decided.")
+        con.execute("UPDATE access_requests SET status=?, decided_by=?, decided_at=CURRENT_TIMESTAMP "
+                    "WHERE id=?", ("approved" if approve else "denied", admin_login, request_id))
+        if approve:
+            con.execute("UPDATE users SET role=? WHERE login_id=?",
+                        (r["requested_role"], r["login_id"]))
+        return dict(r)
+
+
+def valid_phone(s):
+    return bool(re.fullmatch(r"[6-9]\d{9}", s or ""))

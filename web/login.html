@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CyberNova | Sign in</title>
+<style>
+html,body{margin:0;height:100%;background:#090802;font:14px system-ui,sans-serif}
+#login{position:fixed;inset:0;z-index:5;overflow:auto;background:#090802;color:#f3efe4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:70px 20px;box-sizing:border-box;padding-top:max(70px,env(safe-area-inset-top,0px));padding-bottom:max(70px,env(safe-area-inset-bottom,0px))}
+.hud{position:absolute;font:11px/1.6 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.14em;color:#8a8576;text-transform:uppercase}.hud.tl{top:16px;left:18px}.hud.tr{top:16px;right:18px;text-align:right}.hud.bl{bottom:16px;left:18px}.hud.br{bottom:16px;right:18px;text-align:right}
+.cm{position:absolute;width:14px;height:14px;border:0 solid #4a4636}.cm.a{top:8px;left:8px;border-width:1px 0 0 1px}.cm.b{top:8px;right:8px;border-width:1px 1px 0 0}.cm.c{bottom:8px;left:8px;border-width:0 0 1px 1px}.cm.d{bottom:8px;right:8px;border-width:0 1px 1px 0}
+#warp{position:relative;width:min(900px,100%);height:min(220px,34vw);min-height:110px}#warp canvas{position:absolute;inset:0;width:100%;height:100%;display:block}#warp h1{position:absolute;margin:0;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}#warp.nogl h1{position:static;width:auto;height:auto;clip:auto;text-align:center;font-size:clamp(2.4rem,9vw,6rem);letter-spacing:-.04em}
+#login .sub{margin:0;font:11px ui-monospace,Menlo,Consolas,monospace;letter-spacing:.2em;color:#a39e8c;text-align:center}
+#login .row{display:flex;flex-direction:column;gap:10px;width:min(320px,100%)}#login input{width:100%;box-sizing:border-box;background:#14120a;color:#f3efe4;border:1px solid #2e2a1c;border-radius:6px;padding:12px}#login input::placeholder{text-transform:uppercase;letter-spacing:.1em;color:#6f6a58;font-size:12px}#login input:focus{outline:1px solid #7ee0c0;border-color:#7ee0c0}
+#login .go{width:100%;background:#7ee0c0;color:#06130f;border:0;border-radius:6px;padding:12px 22px;font-weight:600;letter-spacing:.14em}#err{color:#ff8a80;min-height:18px;font-size:12px;letter-spacing:.06em}
+#warp.nogl h1{animation:glow 3s ease-in-out infinite}@keyframes glow{0%,100%{opacity:1;letter-spacing:-.04em}50%{opacity:.7;letter-spacing:.02em}}
+#login .go{cursor:pointer}#login .go:disabled{opacity:.6;cursor:wait}
+@media(prefers-reduced-motion:reduce){#warp.nogl h1{animation:none}}
+</style></head><body>
+<form id="login" autocomplete="off">
+<i class="cm a"></i><i class="cm b"></i><i class="cm c"></i><i class="cm d"></i>
+<div class="hud tl">CYBERNOVA<br>DATA CONSOLE</div><div class="hud tr">FIG. 01<br>REV. 01</div>
+<div class="hud bl">SYNTHETIC DATA · DEMO MODE</div><div class="hud br">AUTHORISED USERS ONLY<br>ALL ACCESS IS LOGGED</div>
+<div id="warp"><h1>CYBERNOVA</h1></div>
+<p class="sub">ROLE-BASED DATA MASKING FOR BANKING RECORDS</p>
+<div class="row"><input id="u" placeholder="Login ID" aria-label="Login ID" autocomplete="username" autocapitalize="off" spellcheck="false" required><input id="p" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" required><button class="go">SIGN IN</button></div>
+<div id="err"></div>
+</form>
+<script>
+const $=i=>document.getElementById(i);
+$("login").onsubmit=async e=>{
+e.preventDefault();const b=$("login").querySelector(".go");b.disabled=true;$("err").textContent="";
+try{const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({login_id:$("u").value.trim(),password:$("p").value})});
+const d=await r.json();if(r.ok){location.href=d.redirect}else{$("err").textContent=d.error||"Sign-in failed.";$("p").value=""}}
+catch(x){$("err").textContent="Cannot reach the server."}b.disabled=false};
+(()=>{
+const box=document.getElementById("warp"),form=$("login"),cv=document.createElement("canvas");
+const gl=cv.getContext("webgl2",{alpha:true,premultipliedAlpha:true,antialias:true});
+if(!gl){box.classList.add("nogl");return}
+const VS=`#version 300 es
+out vec2 vUv;void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));vUv=p;gl_Position=vec4(p*2.0-1.0,0.0,1.0);}`;
+const FS=`#version 300 es
+precision highp float;
+uniform sampler2D uTex;uniform vec2 uRes,uPointer;uniform float uActive,uTime,uMotion,uIntro,uReveal;uniform vec4 uClicks[4];
+in vec2 vUv;out vec4 fragColor;
+const float WARP=0.22,SCALE=1.7,SPEED=0.8,INFL=0.5,STR=0.7,REFR=0.03,CHROM=0.6;
+float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);return mix(mix(hash(i),hash(i+vec2(1,0)),u.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),u.x),u.y);}
+float fbm(vec2 p){float v=0.0,a=0.5;for(int i=0;i<4;i++){v+=a*noise(p);p*=2.02;a*=0.5;}return v;}
+vec4 samp(vec2 uv){if(uv.x<0.0||uv.x>1.0||uv.y<0.0||uv.y>1.0)return vec4(0.0);return texture(uTex,uv);}
+void main(){
+vec2 uv=vUv;float aspect=uRes.x/max(uRes.y,1.0);float time=uTime*SPEED;
+vec2 drift=vec2(time*0.055,-time*0.045);
+vec2 ambient=(vec2(fbm(uv*SCALE*3.1+drift),fbm((uv+19.17)*SCALE*3.4-drift.yx))-0.5)*(WARP*0.045*uMotion+uIntro*0.18);
+vec2 pd=uv-uPointer;vec2 ad=vec2(pd.x*aspect,pd.y);float dist=length(ad);
+float t=clamp(dist/INFL,0.0,1.0);float lens=smoothstep(INFL,0.0,dist)*uActive;
+float bulge=t*(1.0-t)*(1.0-t)*6.75*uActive;
+vec2 dir=dist>0.0001?vec2(ad.x/aspect,ad.y)/dist:vec2(0.0);
+float rw=sin(dist*28.0-time*4.2)*0.5+0.5;
+vec2 pw=dir*(rw-0.5)*bulge*STR*0.016-dir*bulge*STR*0.045;
+vec2 shock=vec2(0.0);float sl=0.0;
+for(int i=0;i<4;i++){vec4 c=uClicks[i];if(c.w<=0.0)continue;vec2 cd=uv-c.xy;vec2 ca=vec2(cd.x*aspect,cd.y);float cdist=length(ca);float age=c.z;float off=(cdist-age*0.9)/(0.06+age*0.06);float fade=1.0-smoothstep(0.0,1.6,age);float en=exp(-off*off)*fade*smoothstep(0.0,0.08,age)*c.w;vec2 cdir=cdist>0.0001?vec2(ca.x/aspect,ca.y)/cdist:vec2(0.0);shock-=cdir*off*en*0.09;sl+=en;}
+vec2 bend=pw+shock;vec2 rest=uv+ambient;vec2 sd=ambient+bend;float sn=length(sd);sd=sn>0.00001?sd/sn:vec2(0.7071);
+vec2 split=sd*REFR*0.16*(0.35+lens*1.65+uIntro*3.0);float disp=CHROM*0.5;
+vec3 ink=vec3(0.0),cover=vec3(0.0),wt=vec3(0.0);
+for(int i=0;i<7;i++){float k=1.0-float(i)/3.0;vec4 tap=samp(rest+bend*(1.0+disp*k)+split*k);vec3 band=vec3(max(k,0.0),1.0-abs(k),max(-k,0.0));ink+=tap.rgb*band;cover+=tap.a*band;wt+=band;}
+ink/=wt;cover/=wt;float a=max(max(cover.r,cover.g),cover.b);
+vec3 color=min(ink+(lens+sl*0.5)*cover.g*0.055,vec3(a));
+fragColor=vec4(color,a)*uReveal;}`;
+const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);return o};
+const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,VS));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(pr);
+if(!gl.getProgramParameter(pr,gl.LINK_STATUS)){box.classList.add("nogl");return}
+gl.useProgram(pr);box.appendChild(cv);cv.setAttribute("aria-hidden","true");
+const U=n=>gl.getUniformLocation(pr,n),tex=gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D,tex);
+[[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]].forEach(a=>gl.texParameteri(gl.TEXTURE_2D,a[0],a[1]));
+gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.clearColor(0,0,0,0);
+let ready=false,intro=0,last=0,raf=0,reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+if(reduce)intro=1;
+const P={x:.5,y:.5,tx:.5,ty:.5,a:0,on:0},clicks=new Float32Array(16),t0=performance.now();let slot=0;
+function raster(){const r=box.getBoundingClientRect();if(r.width<2||r.height<2)return;
+const d=Math.min(devicePixelRatio||1,2),w=Math.floor(r.width*d),h=Math.floor(r.height*d);cv.width=w;cv.height=h;gl.viewport(0,0,w,h);
+const c=document.createElement("canvas");c.width=w;c.height=h;const x=c.getContext("2d");x.scale(d,d);x.textBaseline="middle";x.fillStyle="#f3efe4";
+const T="CYBERNOVA",ls=-0.04;let fs=r.height*0.62;
+const meas=()=>{x.font="800 "+fs+"px system-ui,-apple-system,Segoe UI,sans-serif";return [...T].reduce((s,ch)=>s+x.measureText(ch).width,0)+(T.length-1)*ls*fs};
+fs*=Math.min(1,r.width*0.86/meas());const tw=meas();let cx=(r.width-tw)/2;
+[...T].forEach(ch=>{x.fillText(ch,cx,r.height/2);cx+=x.measureText(ch).width+ls*fs});
+gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,c);
+gl.uniform2f(U("uRes"),w,h);ready=true}
+function loop(now){raf=requestAnimationFrame(loop);if(form.hidden||!ready)return;
+const dt=last?Math.min(now-last,50):16;last=now;const el=(now-t0)/1000;
+if(intro<1)intro=Math.min(1,intro+dt/1600);
+const eng=P.on>0,ix=.5+Math.sin(el*.6)*.3,iy=.5+Math.cos(el*.45)*.18,f=1-Math.exp(-dt/(eng?130:470));
+P.x+=((eng?P.tx:ix)-P.x)*f;P.y+=((eng?P.ty:iy)-P.y)*f;P.a+=((eng?1:.6)-P.a)*(1-Math.exp(-dt/270));
+for(let i=0;i<4;i++){if(clicks[i*4+3]>0){clicks[i*4+2]+=dt/1000;if(clicks[i*4+2]>1.6)clicks[i*4+3]=0}}
+const s=1-intro,sm=v=>v*v*(3-2*v);
+gl.uniform2f(U("uPointer"),P.x,P.y);gl.uniform1f(U("uActive"),reduce?P.a*.8:P.a);gl.uniform1f(U("uTime"),reduce?0:el);
+gl.uniform1f(U("uMotion"),reduce?0:1);gl.uniform1f(U("uIntro"),s*s*s);gl.uniform1f(U("uReveal"),sm(Math.min(1,intro/.45)));
+gl.uniform4fv(U("uClicks[0]"),clicks);gl.uniform1i(U("uTex"),0);
+gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLES,0,3)}
+cv.addEventListener("pointermove",e=>{if(e.pointerType==="touch")return;const r=cv.getBoundingClientRect();P.tx=(e.clientX-r.left)/r.width;P.ty=1-(e.clientY-r.top)/r.height;P.on=1});
+cv.addEventListener("pointerleave",()=>{P.on=0});
+cv.addEventListener("pointerdown",e=>{const r=cv.getBoundingClientRect(),i=slot*4;slot=(slot+1)%4;clicks[i]=(e.clientX-r.left)/r.width;clicks[i+1]=1-(e.clientY-r.top)/r.height;clicks[i+2]=0;clicks[i+3]=reduce?.35:1});
+cv.addEventListener("webglcontextlost",e=>{e.preventDefault();cancelAnimationFrame(raf);cv.remove();box.classList.add("nogl")});
+new ResizeObserver(raster).observe(box);
+(document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve()).then(raster);
+raf=requestAnimationFrame(loop);
+})();
+</script></body></html>
