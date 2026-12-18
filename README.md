@@ -69,7 +69,9 @@ a login ID and a password; the email address is a contact detail, not a credenti
 At most 200 requests can wait at once, and a second request from the same email is ignored.
 
 Every page — sign in, sign up, the customer statement and the staff console — shares one dark theme in
-`web/assets/theme.css`, with the shared chrome in `web/assets/theme.js`. The sign-in page keeps its WebGL
+`web/assets/theme.css`, with the shared chrome in `web/assets/theme.js`. The sign-in page (the home screen) and every in-app page carry `<body class="app">`, which drops the film
+grain and paints one deep blue-to-black gradient (`--app-grad` over `--app-bg`). The sign-in page keeps its
+WebGL CYBERNOVA animation over that gradient. The sign-up page still has its own starburst backdrop. The sign-in page keeps its WebGL
 CYBERNOVA animation. Fonts are bundled in `web/assets` (Geist and Geist Mono, both OFL).
 
 Three pieces from the React Bits library are used, rewritten in plain CSS and JavaScript because the site is

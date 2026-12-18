@@ -5,6 +5,8 @@
 :root{
   color-scheme:dark;
   --bg0:#2c2c2b; --bg1:#262727; --bg2:#1f2224; --bg3:#191d1f;
+  --app-bg:#060c1f;
+  --app-grad:radial-gradient(ellipse 100% 80% at 50% -10%,#0d1a40 0%,#081031 45%,#040812 78%,#01030a 100%);
   --panel:#303231; --panel2:rgba(255,255,255,.045); --raise:rgba(255,255,255,.07);
   --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.14);
   --ink:#e9e7e2; --muted:#a4a29d; --dim:#797773;
@@ -20,6 +22,10 @@ html{min-height:100%;background:var(--bg2)}
 body{margin:0;min-height:100vh;color:var(--ink);font:400 14.5px/1.55 var(--sans);
   background:radial-gradient(ellipse 70% 75% at 50% 42%,var(--bg0) 0%,var(--bg1) 36%,var(--bg2) 70%,var(--bg3) 100%) fixed;
   -webkit-font-smoothing:antialiased;overflow-x:clip}
+/* Inside the app (console, statement, profile) the lit backdrop and the film grain give way to
+   one flat dark blue. The sign-in and sign-up pages keep their own. */
+html:has(body.app){background:var(--app-bg)}
+body.app{background:var(--app-grad) fixed,var(--app-bg)}
 a{color:var(--ink)}
 .mono{font-family:var(--mono)}
 [hidden]{display:none!important}

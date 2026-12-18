@@ -25,7 +25,6 @@
     }
     if (!still) requestAnimationFrame(grainFrame);
   }
-  requestAnimationFrame(grainFrame);
 
   /* ---- header nav ----
      Each link becomes a raised tile holding two copies of its label: the visible one rolls
@@ -119,7 +118,14 @@
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(sync).catch(function () {});
   }
 
-  function start() { document.body.appendChild(cv); initNav(); }
+  function start() {
+    // the app pages are a flat colour with no texture over it; only the entry pages get grain
+    if (!document.body.classList.contains("app")) {
+      document.body.appendChild(cv);
+      requestAnimationFrame(grainFrame);
+    }
+    initNav();
+  }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
 
