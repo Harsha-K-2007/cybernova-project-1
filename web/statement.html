@@ -38,7 +38,7 @@ dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
 <header class="hdr">
   <div class="pill left">Account statement</div>
   <a class="pill brand" href="/statement"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>CYBERNOVA</a>
-  <nav class="pill right"><a id="cons" href="/console" hidden>Staff console</a><button id="out" class="cta">Sign out</button></nav>
+  <nav class="pill right"><a href="/statement" aria-current="page">Statement</a><a id="cons" href="/console" hidden>Staff console</a><button id="out" type="button">Sign out</button></nav>
 </header>
 
 <div class="wrap">
@@ -46,7 +46,7 @@ dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
     <span class="who" id="who"></span>
     <button class="sm" id="tg">Hide sensitive</button>
     <button class="sm" onclick="print()">Print</button>
-    <span style="position:relative"><button class="sm" id="rq">Staff access &#9662;</button><div id="menu" hidden></div></span>
+    <span style="position:relative"><button class="sm" id="rq">Staff access &#9662;</button><div id="menu" data-no-nav hidden></div></span>
   </div>
   <div class="sheet" id="sheet"><p class="err" id="load">Loading your statement&#8230;</p></div>
 </div>
@@ -78,5 +78,5 @@ $("rq").onclick=()=>$("menu").hidden=!$("menu").hidden;
 $("menu").onclick=async e=>{const b=e.target.closest("button");if(!b||b.disabled)return;try{await j("/api/access/request",{role:b.dataset.r});S=await j("/api/session");menu();alert("Request sent to the admin.")}catch(x){alert(x.message)}};
 $("tg").onclick=()=>{hide=!hide;$("tg").textContent=hide?"Show sensitive":"Hide sensitive";draw()};
 $("out").onclick=async()=>{await j("/api/logout",{});location.href="/"};
-(async()=>{try{S=await j("/api/session");$("who").textContent=S.login_id;$("cons").hidden=S.role==="user";menu();D=await j("/api/me/statement");draw()}catch(e){if(e&&e.frozen){document.querySelectorAll(".tools").forEach(b=>b.hidden=true);$("sheet").innerHTML="<div class='frz'><h1>Your account has been frozen</h1><p>Please contact your branch or customer support.</p></div>"}else if(e)$("sheet").innerHTML="<p class='err'>"+esc(e.message)+"</p>"}})();
+(async()=>{try{S=await j("/api/session");$("who").textContent=S.login_id;$("cons").hidden=S.role==="user";window.cnNav&&cnNav.sync();menu();D=await j("/api/me/statement");draw()}catch(e){if(e&&e.frozen){document.querySelectorAll(".tools").forEach(b=>b.hidden=true);$("sheet").innerHTML="<div class='frz'><h1>Your account has been frozen</h1><p>Please contact your branch or customer support.</p></div>"}else if(e)$("sheet").innerHTML="<p class='err'>"+esc(e.message)+"</p>"}})();
 </script></body></html>

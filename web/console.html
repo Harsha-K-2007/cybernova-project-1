@@ -31,10 +31,11 @@ h1{margin:0 0 4px;font-size:25px}
 .mono{font-family:var(--mono);font-size:13px}
 .err{color:var(--bad);font-size:13px}
 .ok{color:var(--ok);font-size:13px}
-.pill{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;
+/* status tags in the tables. Scoped to .card so it never touches the header's .pill bars. */
+.card .pill{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;
   background:rgba(169,216,181,.12);border:1px solid rgba(169,216,181,.3);color:var(--ok);
   font:400 10.5px var(--mono);letter-spacing:.08em;text-transform:uppercase}
-.pill.fz{background:rgba(255,143,135,.12);border-color:rgba(255,143,135,.35);color:var(--bad)}
+.card .pill.fz{background:rgba(255,143,135,.12);border-color:rgba(255,143,135,.35);color:var(--bad)}
 .debt{color:var(--bad);font-family:var(--mono);font-weight:500}
 .fzb{height:28px;padding:0 11px;font-size:12px;border-radius:8px}
 .fzb.on{background:rgba(255,143,135,.16);border-color:rgba(255,143,135,.5);color:var(--bad)}
@@ -51,11 +52,11 @@ h1{margin:0 0 4px;font-size:25px}
   <div class="pill left">Data console</div>
   <a class="pill brand" href="/console"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>CYBERNOVA</a>
   <nav class="pill right">
-    <a id="stmt" href="/statement" hidden>My statement</a>
     <span id="who" class="dim hide-sm" style="padding:0 8px;font:400 11.5px var(--mono);letter-spacing:.1em"></span>
-    <span style="position:relative;display:flex"><button id="rb" class="sm" aria-haspopup="true"></button><div id="menu" hidden></div></span>
-    <span class="sep hide-sm"></span>
-    <button id="out">Sign out</button>
+    <a href="/console" aria-current="page">Console</a>
+    <a id="stmt" href="/statement" hidden>My statement</a>
+    <span style="position:relative;display:flex"><button id="rb" type="button" aria-haspopup="true"></button><div id="menu" data-no-nav hidden></div></span>
+    <button id="out" type="button">Sign out</button>
   </nav>
 </header>
 
@@ -75,7 +76,9 @@ async function load(){S=await api("/api/session");draw()}
 function sidebar(){
 const pages=[["records","Customer records"],["audit","Audit activity"],["policy","Access policies"]];if(S.view==="admin")pages.push(["users","Users"]);
 let h="<div class='lbl' style='margin-top:0'>Workspace</div>"+pages.map(p=>"<button class='nav "+(page===p[0]?"on":"")+"' data-p='"+p[0]+"'>"+p[1]+"</button>").join("");
-if(S.view==="admin"){h+="<div class='lbl'>ACCESS REQUESTS ("+S.requests.length+")</div>"+(S.requests.map(r=>"<div class='note'><b>"+esc(r.login_id)+"</b><br>"+cap(r.current_role)+" asks for "+cap(r.requested_role)+" access<br>"+esc(r.created_at)+" UTC<br><button data-ok='"+r.id+"'>Approve</button> <button data-no='"+r.id+"'>Deny</button></div>").join("")||"<div class='note'>No pending requests.</div>")}
+if(S.view==="admin"){h+="<div class='lbl'>Access requests ("+S.requests.length+")</div>"+(S.requests.length
+  ?"<div class='note'>"+S.requests.length+" "+(S.requests.length===1?"person is":"people are")+" asking for staff access. Review "+(page==="users"?"below":"<button data-p='users' style='height:auto;padding:0;border:0;background:none;color:inherit;text-decoration:underline;font:inherit'>on the Users page</button>")+"."+"</div>"
+  :"<div class='note'>No pending requests.</div>")}
 $("side").innerHTML=h}
 function menu(){const rank={user:0,manager:1,admin:2};
 $("menu").innerHTML="<small>Switch view. Locked roles need approval.</small>"+["manager","admin"].map(r=>{const open=rank[r]<=rank[S.role],pend=S.pending.includes(r);
@@ -105,7 +108,7 @@ const req=r=>"<div class='card' style='margin-bottom:10px'><div style='display:f
  "<button class='fzb pri' data-use='"+r.id+"'>Open account</button><button class='fzb' data-no='"+r.id+"'>Dismiss</button></span></div>"+
  "<div class='grid' style='margin-top:12px'>"+kv("Email",r.email)+kv("Phone",r.phone)+kv("Date of birth",r.dob)+
  kv("City",r.city)+kv("Address",r.address)+kv("PAN",r.pan)+kv("Aadhaar",r.aadhaar)+"</div></div>";
-$("view").innerHTML=(sg.length?"<h3 style='margin:0 0 10px'>Sign-up requests ("+sg.length+")</h3>"+sg.map(req).join("")+
+$("view").innerHTML="<div id='gates'></div>"+(sg.length?"<h3 style='margin:0 0 10px'>Sign-up requests ("+sg.length+")</h3>"+sg.map(req).join("")+
  "<p class='id' style='margin:0 0 18px'>They chose their own password when they signed up, so it is never shown here. Opening the account issues their login ID.</p>":"")+
  "<div class='card'><h3 style='margin-top:0'>Create a customer login by hand</h3><form id='cf'><div class='grid'>"+
  f("n","Full name")+f("e","Email","email")+f("ph","Phone (10 digits)","text","9876543210")+f("d","Date of birth","date")+
@@ -114,6 +117,7 @@ $("view").innerHTML=(sg.length?"<h3 style='margin:0 0 10px'>Sign-up requests ("+
  "</div><p><button class='pri'>Create user</button> <span id='cm'></span></p></form></div>"+
  "<div class='card' style='margin-top:12px'><h3 style='margin-top:0'>All logins</h3>"+
  table(["Login ID","Role","Customer ref","Created"],d.users.map(u=>[esc(u.login_id),esc(u.role),u.customer_id?"CN-"+(1000+u.customer_id):"-",esc(u.created_at)]))+"</div>";
+gates();
 $("view").onclick=async e=>{const b=e.target.closest("button[data-use],button[data-no]");if(!b)return;
  b.disabled=true;
  try{if(b.dataset.use){const id=Number(b.dataset.use);
@@ -126,17 +130,32 @@ $("cf").onsubmit=async e=>{e.preventDefault();const g=i=>$(i).value;$("cm").clas
 try{const r=await api("/api/staff/users",{name:g("n"),email:g("e"),phone:g("ph"),dob:g("d"),address:g("a"),city:g("c"),pan:g("pa"),aadhaar:g("aa"),opening_balance:g("ob"),password:g("pw")});
 users("Created "+esc(r.customer_id)+". Login <b>"+esc(r.login_id)+"</b>, "+(r.password?"password <b class='mono'>"+esc(r.password)+"</b> (shown once)":"password: the one they chose at sign-up"))}
 catch(x){$("cm").className="err";$("cm").textContent=x.message}}}
+function gates(){const box=$("gates");if(!box)return;
+const list=S.requests||[];
+box.innerHTML=list.length?"<h3 style='margin:0 0 10px'>Access requests ("+list.length+")</h3>":"";
+for(const r of list){
+  box.appendChild(window.cnGate({
+    title:"Grant "+cap(r.requested_role)+" access?",
+    description:r.login_id+" is signed in as "+cap(r.current_role)+" and asked for "+cap(r.requested_role)+" access on "+r.created_at+" UTC.",
+    allowed:r.login_id+" is now "+cap(r.requested_role)+", from their next click",
+    denied:r.login_id+" stays "+cap(r.current_role),
+    commit:async decision=>{await api("/api/access/decide",{id:r.id,approve:decision==="allow"});await load()},
+    onError:m=>alert(m)
+  }));
+}
+if(list.length)box.insertAdjacentHTML("beforeend","<p class='gate__note' style='color:var(--dim)'>A decision is sent five seconds after you choose, so you can still undo it. It changes their role on their next click.</p><div style='height:18px'></div>");}
+
 async function draw(){
 if(page==="users"&&S.view!=="admin")page="records";
 sidebar();menu();$("who").textContent=S.login_id;$("rb").textContent=cap(S.view)+" ▾";$("menu").hidden=true;$("stmt").hidden=!S.has_statement;
+window.cnNav&&cnNav.sync();
 const T={records:["Customer records","Browse synthetic banking records with your role's data protection rules applied."],audit:["Audit activity",S.view==="admin"?"Every query and event, all teams.":"Activity for your team."],policy:["Access policies","What each role can see, driven by the tagger and policies.py."],users:["Users","Create customer logins and review accounts."]}[page];
 $("title").textContent=T[0];$("sub").textContent=T[1];
 ({records,audit,policy,users}[page])()}
 $("rb").onclick=()=>$("menu").hidden=!$("menu").hidden;
 $("menu").onclick=async e=>{const b=e.target.closest("button");if(!b)return;const r=b.dataset.role;
 try{if(b.dataset.open==="true")await api("/api/view",{role:r});else await api("/api/access/request",{role:r});await load()}catch(x){alert(x.message)}};
-$("side").onclick=async e=>{const d=e.target.dataset;
-if(d.p){page=d.p;draw()}else if(d.ok||d.no){try{await api("/api/access/decide",{id:+(d.ok||d.no),approve:!!d.ok});await load()}catch(x){alert(x.message)}}};
+$("side").onclick=e=>{const d=e.target.dataset;if(d.p){page=d.p;draw()}};
 $("out").onclick=async()=>{await api("/api/logout",{});location.href="/"};
 load();
 </script></body></html>

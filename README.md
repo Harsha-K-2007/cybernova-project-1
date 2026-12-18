@@ -69,8 +69,21 @@ a login ID and a password; the email address is a contact detail, not a credenti
 At most 200 requests can wait at once, and a second request from the same email is ignored.
 
 Every page — sign in, sign up, the customer statement and the staff console — shares one dark theme in
-`web/assets/theme.css`, with the film grain and other shared chrome in `web/assets/theme.js`. The sign-in page
-keeps its WebGL CYBERNOVA animation. Fonts are bundled in `web/assets` (Geist and Geist Mono, both OFL).
+`web/assets/theme.css`, with the shared chrome in `web/assets/theme.js`. The sign-in page keeps its WebGL
+CYBERNOVA animation. Fonts are bundled in `web/assets` (Geist and Geist Mono, both OFL).
+
+Three pieces from the React Bits library are used, rewritten in plain CSS and JavaScript because the site is
+served as static files by Flask and has no React or build step:
+
+- **Pill nav** in the top right of every page. Each item is a raised tile; hovering rises a white circle
+  through it while the label rolls over, and a small dot springs across to whichever item is the page you are
+  on. Logged out it reads Sign in / Sign up; a customer gets Statement and Sign out; staff get Console, their
+  role and Sign out, with My statement when they also hold an account.
+- **Specular button** on the CYBERNOVA mark in the top middle. A WebGL light rides the edge of the glass and
+  leans toward the cursor, dimming to a single glint when the pointer is away.
+- **Permission card** for access requests, on the admin's Users page. The folder art, Allow and Deny, and a
+  receipt with Undo. The decision is sent five seconds after the admin chooses, so Undo really does cancel it;
+  nothing reaches the server until that grace period is up.
 
 ## Known limits
 
