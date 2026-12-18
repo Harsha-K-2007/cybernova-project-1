@@ -32,6 +32,10 @@ main{position:relative;z-index:1;display:flex;justify-content:center;padding:92p
 .done h2{font:550 19px/1.35 var(--sans);letter-spacing:0;color:var(--ink);text-transform:none;margin:0 0 10px}
 .done p{color:var(--muted);margin:0 auto 20px;max-width:400px;font-size:13.5px}
 .done .mono{color:var(--ink)}
+.demo-note{margin:4px auto 14px;max-width:360px;padding:9px 12px;border-radius:10px;text-align:center;
+  font-size:12.5px;color:var(--warn);background:rgba(232,192,122,.1);border:1px solid rgba(232,192,122,.3)}
+.linkbtn{border:0;background:none;color:var(--ink);font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px;padding:0}
+.linkbtn:hover{background:none}
 @media(max-width:620px){.grid{grid-template-columns:1fr}main{padding-top:86px}}
 </style></head>
 <body>
@@ -140,8 +144,8 @@ const rules = {
                      : a < 18 ? "You must be at least 18 to open an account." : true; },
   address:  v => v.length >= 4                          || "Enter your address.",
   city:     v => /^[A-Za-z .'-]{2,40}$/.test(v)         || "Enter your city.",
-  pan:      v => /^[A-Za-z]{5}\d{4}[A-Za-z]$/.test(v)   || "PAN looks like ABCPK1234F.",
-  aadhaar:  v => verhoeff(v.replace(/\D/g, ""))         || "Enter a valid 12-digit Aadhaar number.",
+  pan:      v => v.trim().length >= 1                    || "Enter a PAN.",
+  aadhaar:  v => v.replace(/\s/g, "").length >= 1        || "Enter an Aadhaar number.",
   password: v => v.length >= 8                          || "At least 8 characters.",
   confirm:  v => v === $("password").value              || "The two passwords do not match."
 };
@@ -170,8 +174,11 @@ $("password").addEventListener("input", () => { if ($("confirm").value) check("c
 $("pan").addEventListener("input", e => { const p = e.target.selectionStart; e.target.value = e.target.value.toUpperCase(); e.target.setSelectionRange(p, p); });
 $("phone").addEventListener("input", e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 10); });
 $("aadhaar").addEventListener("input", e => {
-  const d = e.target.value.replace(/\D/g, "").slice(0, 12);
-  e.target.value = d.replace(/(\d{4})(?=\d)/g, "$1 ").trim();
+  // a clean 12-digit number is grouped as 1234 5678 9012; anything else is left as typed
+  const digits = e.target.value.replace(/\D/g, "");
+  if (/^\d+$/.test(e.target.value.replace(/\s/g, "")) && digits.length <= 12) {
+    e.target.value = digits.replace(/(\d{4})(?=\d)/g, "$1 ").trim();
+  }
 });
 $("dob").max = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
 
@@ -195,19 +202,84 @@ $("f").addEventListener("submit", async ev => {
                                           body: JSON.stringify(body)});
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || "Something went wrong. Please try again.");
-    $("ttl").textContent = "REQUEST SENT";
-    $("box").innerHTML = '<div class="done"><h2>Request received</h2>' +
-      '<p>Thanks, ' + esc(body.name.split(" ")[0]) + '. An admin will check your details and open the account. ' +
-      'You will be given your login ID then, and you sign in with the password you just chose.</p>' +
-      '<a class="btn primary" href="/">Back to sign in</a></div>';
-    $("foot").hidden = true;
-    burstKick(1.8);
+    burstKick(1.2);
+    verifyStep(body.email, body.name.split(" ")[0], d.demo, d.demo_code);
   } catch (x) {
     $("err").textContent = x.message;
     b.disabled = false; b.textContent = "Send request"; $("ttl").textContent = "NEW ACCOUNT REQUEST";
     burstKick(-.3);
   }
 });
+
+/* ---- step two: the code we emailed ---- */
+function verifyStep(email, first, demo, demoCode) {
+  $("ttl").textContent = "VERIFY EMAIL";
+  $("foot").hidden = true;
+  $("box").innerHTML =
+    '<div class="done" style="text-align:left">' +
+    '<h2 style="text-align:center">Check your email</h2>' +
+    '<p style="text-align:center">We sent a 6-digit code to <b class="mono">' + esc(email) + '</b>. ' +
+    'Enter it below. It expires in 10 minutes.</p>' +
+    (demo ? '<div class="demo-note">Demo mode: email is not configured, so here is your code — ' +
+            '<b class="mono" id="dc">' + esc(demoCode) + '</b></div>' : '') +
+    '<div class="f" style="max-width:260px;margin:4px auto 0">' +
+    '<input id="code" class="mono" inputmode="numeric" maxlength="6" placeholder="------" ' +
+    'autocomplete="one-time-code" aria-label="Verification code" ' +
+    'style="text-align:center;letter-spacing:.5em;font-size:20px;height:52px">' +
+    '<span class="msg" id="m-code"></span></div>' +
+    '<button class="primary" id="vgo" style="width:100%;max-width:260px;margin:6px auto 0;display:flex">Verify</button>' +
+    '<p style="text-align:center;margin:16px 0 0;font-size:12.5px;color:var(--dim)">' +
+    'No code yet? <button type="button" id="resend" class="linkbtn">Resend</button></p>' +
+    '</div>';
+  const code = $("code"), vgo = $("vgo");
+  code.focus();
+  code.addEventListener("input", () => { code.value = code.value.replace(/\D/g, "").slice(0, 6);
+    $("m-code").textContent = ""; });
+  code.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); vgo.click(); } });
+
+  vgo.onclick = async () => {
+    const v = code.value.trim();
+    if (v.length !== 6) { $("m-code").textContent = "Enter the 6-digit code."; return code.focus(); }
+    vgo.disabled = true; vgo.textContent = "Checking…";
+    try {
+      const r = await fetch("/api/signup/verify", {method: "POST",
+        headers: {"Content-Type": "application/json"}, body: JSON.stringify({email, code: v})});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || "That did not work. Try again.");
+      done(first);
+    } catch (x) {
+      $("m-code").textContent = x.message;
+      vgo.disabled = false; vgo.textContent = "Verify"; burstKick(-.3);
+    }
+  };
+
+  $("resend").onclick = async () => {
+    const link = $("resend");
+    link.disabled = true; link.textContent = "Sending…";
+    try {
+      const r = await fetch("/api/signup/resend", {method: "POST",
+        headers: {"Content-Type": "application/json"}, body: JSON.stringify({email})});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || "Could not resend.");
+      if (d.demo && $("dc")) $("dc").textContent = d.demo_code;
+      $("m-code").textContent = "";
+      link.textContent = "Sent ✓";
+      setTimeout(() => { link.disabled = false; link.textContent = "Resend"; }, 4000);
+    } catch (x) {
+      $("m-code").textContent = x.message;
+      link.disabled = false; link.textContent = "Resend";
+    }
+  };
+}
+
+function done(first) {
+  $("ttl").textContent = "REQUEST SENT";
+  $("box").innerHTML = '<div class="done"><h2>Request received</h2>' +
+    '<p>Thanks, ' + esc(first) + '. Your email is verified. An admin will check your details and open ' +
+    'the account; you will be given your login ID then, and you sign in with the password you chose.</p>' +
+    '<a class="btn primary" href="/">Back to sign in</a></div>';
+  burstKick(1.8);
+}
 
 /* ---- the starburst behind the panel: thin rays with dots, turning slowly ---- */
 var kick = 0;

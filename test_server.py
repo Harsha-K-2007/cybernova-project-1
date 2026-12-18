@@ -164,9 +164,8 @@ class Tests(unittest.TestCase):
         m = client("manager01", MANAGERS["manager01"])
         self.assertEqual(m.post("/api/staff/users", json=GOOD).status_code, 403)
         a = client(*ADMIN)
-        bad = dict(GOOD, aadhaar="3847 5920 1744")
-        self.assertEqual(a.post("/api/staff/users", json=bad).status_code, 400)
-        for k, v in (("phone", "123"), ("pan", "abc"), ("dob", "2015-01-01"), ("email", "x")):
+        # PAN and Aadhaar are no longer format-checked; the other fields still are
+        for k, v in (("phone", "123"), ("dob", "2015-01-01"), ("email", "x")):
             self.assertEqual(a.post("/api/staff/users", json=dict(GOOD, **{k: v})).status_code, 400, k)
         r = a.post("/api/staff/users", json=dict(GOOD, password="Sup3rSecret!"))
         self.assertEqual(r.status_code, 200, r.get_json())
@@ -341,25 +340,80 @@ class Tests(unittest.TestCase):
             self.assertIn(a.post("/api/staff/freeze", json=body).status_code, (400, 404), body)
         self.assertEqual(a.post("/api/staff/freeze", data="customer_id=4").status_code, 415)
 
+    def _signup(self, c, email, pw="Zq8!demo-pass"):
+        """Run the public two-step sign-up in demo mode and return (signup_json, verify_response).
+        Each test passes its own email because the test DB is shared across the whole class."""
+        r1 = c.post("/api/signup", json=dict(SIGNUP_A, email=email, password=pw))
+        if r1.status_code != 200:
+            return r1.get_json(), r1
+        r2 = c.post("/api/signup/verify", json={"email": email, "code": r1.get_json()["demo_code"]})
+        return r1.get_json(), r2
+
     def test_signup_form_never_creates_a_login(self):
         c = server.app.test_client()
         self.assertEqual(c.get("/signup").status_code, 200)
-        body = dict(SIGNUP_A, password="Zq8!never-used-pw")
-        self.assertEqual(c.post("/api/signup", json=body).status_code, 200, c.post("/api/signup", json=body).get_json())
-        for lid in ("user11", body["email"], body["name"]):
+        _, r = self._signup(c, "nologin@example.com")
+        self.assertEqual(r.status_code, 200, r.get_json())
+        for lid in ("user11", "nologin@example.com", SIGNUP_A["name"]):
             self.assertEqual(c.post("/api/login", json={"login_id": lid,
-                                                        "password": body["password"]}).status_code, 401, lid)
+                                                        "password": "Zq8!demo-pass"}).status_code, 401, lid)
+
+    def test_email_must_be_verified_before_the_request_is_queued(self):
+        c = server.app.test_client()
+        EM = "verifyme@example.com"
+        r1 = c.post("/api/signup", json=dict(SIGNUP_A, email=EM, password="longenough1"))
+        self.assertEqual(r1.status_code, 200)
+        self.assertTrue(r1.get_json()["demo"])                       # no key in tests -> demo mode
+        # before the code is entered, the admin queue is still empty of this email
+        a = client(*ADMIN)
+        self.assertFalse([x for x in a.get("/api/staff/signups").get_json()["signups"] if x["email"] == EM])
+        self.assertEqual(c.post("/api/signup/verify", json={"email": EM, "code": "000000"}).status_code, 400)
+        self.assertFalse([x for x in a.get("/api/staff/signups").get_json()["signups"] if x["email"] == EM])
+        self.assertEqual(c.post("/api/signup/verify",
+            json={"email": EM, "code": r1.get_json()["demo_code"]}).status_code, 200)
+        self.assertTrue([x for x in a.get("/api/staff/signups").get_json()["signups"] if x["email"] == EM])
+
+    def test_wrong_code_runs_out_of_tries(self):
+        c = server.app.test_client()
+        EM = "tries@example.com"
+        c.post("/api/signup", json=dict(SIGNUP_A, email=EM, password="longenough1"))
+        for _ in range(5):
+            self.assertEqual(c.post("/api/signup/verify",
+                                    json={"email": EM, "code": "000000"}).status_code, 400)
+        self.assertEqual(c.post("/api/signup/verify", json={"email": EM, "code": "000000"}).status_code, 400)
+
+    def test_resend_gives_a_fresh_code_that_verifies(self):
+        c = server.app.test_client()
+        EM = "resend@example.com"
+        c.post("/api/signup", json=dict(SIGNUP_A, email=EM, password="longenough1"))
+        r = c.post("/api/signup/resend", json={"email": EM})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(c.post("/api/signup/verify",
+            json={"email": EM, "code": r.get_json()["demo_code"]}).status_code, 200)
+        self.assertEqual(c.post("/api/signup/resend",
+                                json={"email": "nobody@example.com"}).status_code, 400)
 
     def test_signup_requires_every_customer_field(self):
         c = server.app.test_client()
         full = dict(SIGNUP_A, password="longenough1")
         for field in ("name", "email", "phone", "dob", "address", "city", "pan", "aadhaar", "password"):
             self.assertEqual(c.post("/api/signup", json={**full, field: ""}).status_code, 400, field)
-        for bad in ({"phone": "12345"}, {"email": "nope"}, {"pan": "XX1"}, {"aadhaar": "1234 5678 9012"},
+        for bad in ({"phone": "12345"}, {"email": "nope"},
                     {"dob": "2020-01-01"}, {"password": "short"}, {"dob": "not-a-date"}):
             self.assertEqual(c.post("/api/signup", json={**full, **bad}).status_code, 400, bad)
         self.assertEqual(c.post("/api/signup", data="name=x").status_code, 415)
         self.assertEqual(c.post("/api/signup", json={}).status_code, 400)
+
+    def test_pan_and_aadhaar_accept_any_value(self):
+        c = server.app.test_client()
+        r1 = c.post("/api/signup", json=dict(SIGNUP_A, email="loose@example.com",
+                                             pan="whatever", aadhaar="0000", password="longenough1"))
+        self.assertEqual(r1.status_code, 200, r1.get_json())
+        self.assertEqual(c.post("/api/signup/verify",
+            json={"email": "loose@example.com", "code": r1.get_json()["demo_code"]}).status_code, 200)
+        # but they are still required
+        self.assertEqual(c.post("/api/signup", json=dict(SIGNUP_A, email="x@example.com",
+                                                         pan="", password="longenough1")).status_code, 400)
 
     def test_signup_rejects_details_that_already_belong_to_a_customer(self):
         c = server.app.test_client()
@@ -372,8 +426,11 @@ class Tests(unittest.TestCase):
 
     def test_signup_queue_is_admin_only_and_approval_keeps_their_password(self):
         chosen = "MyOwnPass99"
-        self.assertEqual(server.app.test_client().post(
-            "/api/signup", json=dict(SIGNUP_B, password=chosen)).status_code, 200)
+        cc = server.app.test_client()
+        r1 = cc.post("/api/signup", json=dict(SIGNUP_B, password=chosen))
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(cc.post("/api/signup/verify",
+            json={"email": SIGNUP_B["email"], "code": r1.get_json()["demo_code"]}).status_code, 200)
         self.assertEqual(client(*MANAGERS_FIRST).get("/api/staff/signups").status_code, 403)
         self.assertEqual(server.app.test_client().get("/api/staff/signups").status_code, 401)
         a = client(*ADMIN)
@@ -396,7 +453,10 @@ class Tests(unittest.TestCase):
                                 json={"signup_id": mine[0]["id"]}).status_code, 400)
 
     def test_signup_dismiss(self):
-        server.app.test_client().post("/api/signup", json=dict(SIGNUP_C, password="longenough1"))
+        cc = server.app.test_client()
+        r1 = cc.post("/api/signup", json=dict(SIGNUP_C, password="longenough1"))
+        cc.post("/api/signup/verify",
+                json={"email": SIGNUP_C["email"], "code": r1.get_json()["demo_code"]})
         a = client(*ADMIN)
         sid = [r for r in a.get("/api/staff/signups").get_json()["signups"]
                if r["email"] == SIGNUP_C["email"]][0]["id"]

@@ -87,6 +87,30 @@ served as static files by Flask and has no React or build step:
   receipt with Undo. The decision is sent five seconds after the admin chooses, so Undo really does cancel it;
   nothing reaches the server until that grace period is up.
 
+## Email verification at sign-up
+
+Sign-up is two steps. When the form is submitted the server validates every field, holds the
+details as *unverified* in `signup_otps`, and emails a 6-digit code. The person enters the code,
+and only then does the request move into the admin queue. An email that is never verified never
+reaches the admin, and still no login exists until an admin approves — the code only proves the
+person owns the address. Codes are stored hashed, expire in 10 minutes, allow 5 wrong tries, and
+can be resent.
+
+PAN and Aadhaar are **not** format-checked — any non-empty value is accepted (handy for demo sign-ups).
+A clean 12-digit Aadhaar is still grouped as 1234 5678 9012 for display; anything else is stored as typed.
+
+Email goes out through **Brevo** (`mailer.py`), a free email API. To turn real email on:
+
+1. Make a free account at brevo.com.
+2. Verify a sender address (Settings → Senders) — the confirmation link is emailed to it.
+3. Create an API key (Settings → SMTP & API → API Keys); it starts with `xkeysib-`.
+4. Copy `.env.example` to `.env` and paste the key and sender in. `.env` is gitignored, so the key
+   never enters the repo.
+
+`python server.py` reads `.env` on start. **With no key set it runs in demo mode:** the code is
+printed in the server's terminal and shown on the verify screen, so the flow works offline for a
+demo. The moment a real key is present, the code is emailed and never shown in the browser.
+
 ## Customer profiles
 
 Clicking any customer in the records table opens `/customer/CN-1001`, their record laid out like the

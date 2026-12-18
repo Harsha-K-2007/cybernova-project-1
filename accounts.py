@@ -70,6 +70,15 @@ def init_auth():
         for col in ("phone", "dob", "address", "city", "pan", "aadhaar"):
             if col not in have:
                 con.execute(f"ALTER TABLE signup_requests ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+        # unverified sign-ups waiting on an email code. A row only becomes a real request in
+        # signup_requests once the code is entered, so an unverified email can never reach the admin.
+        con.execute("""CREATE TABLE IF NOT EXISTS signup_otps(
+            email TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
+            dob TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
+            city TEXT NOT NULL DEFAULT '', pan TEXT NOT NULL DEFAULT '',
+            aadhaar TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL,
+            otp_hash TEXT NOT NULL, expires_at REAL NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
         con.execute("""CREATE TABLE IF NOT EXISTS frozen_accounts(
             customer_id INTEGER PRIMARY KEY, frozen_by TEXT NOT NULL,
             frozen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
@@ -149,23 +158,100 @@ MAX_PENDING_SIGNUPS = 200
 SIGNUP_FIELDS = ("name", "email", "phone", "dob", "address", "city", "pan", "aadhaar")
 
 
-def add_signup(details, password):
-    """Store a sign-up request: the customer's details plus a hash of the password they chose.
-    The plain password is never kept, and no login is created here. Repeats for the same email
-    are ignored, so the form cannot be used to fill the admin's queue with one address."""
+OTP_TTL_SECONDS = 600          # a code is good for ten minutes
+MAX_OTP_ATTEMPTS = 5           # wrong guesses before the code is thrown away
+
+
+def _new_code():
+    return f"{secrets.randbelow(1000000):06d}"
+
+
+def _insert_pending(con, details, password_hash):
+    """Put a verified sign-up into the admin queue. A second request for an email already waiting
+    is ignored, so the form cannot fill the queue with one address."""
     row = {k: details[k] for k in SIGNUP_FIELDS}
+    if con.execute("SELECT 1 FROM signup_requests WHERE lower(email)=lower(?) AND status='pending'",
+                   (row["email"],)).fetchone():
+        return
+    if con.execute("SELECT COUNT(*) FROM signup_requests WHERE status='pending'").fetchone()[0] \
+            >= MAX_PENDING_SIGNUPS:
+        raise ValueError("Sign-ups are busy right now. Please try again later.")
+    cols = ",".join(SIGNUP_FIELDS)
+    marks = ",".join("?" * len(SIGNUP_FIELDS))
+    con.execute(f"INSERT INTO signup_requests({cols},password_hash) VALUES({marks},?)",
+                tuple(row[k] for k in SIGNUP_FIELDS) + (password_hash,))
+
+
+def add_signup(details, password):
+    """Queue a sign-up straight away, without an email code. Kept for internal use; the public
+    form goes through start_email_verification + verify_email instead."""
+    with closing(_connect()) as con, con:
+        _insert_pending(con, details, generate_password_hash(password, method="pbkdf2:sha256"))
+
+
+def start_email_verification(details, password):
+    """Hold a sign-up as unverified and return a fresh 6-digit code for the caller to email.
+    Only the password hash and the code hash are stored; the plain code lives only in the email."""
+    row = {k: details[k] for k in SIGNUP_FIELDS}
+    code = _new_code()
     with closing(_connect()) as con, con:
         if con.execute("SELECT 1 FROM signup_requests WHERE lower(email)=lower(?) AND status='pending'",
                        (row["email"],)).fetchone():
-            return
-        if con.execute("SELECT COUNT(*) FROM signup_requests WHERE status='pending'").fetchone()[0] \
-                >= MAX_PENDING_SIGNUPS:
+            raise ValueError("This email already has a request awaiting approval.")
+        # one unverified row per email (a repeat sign-up just refreshes it); cap the rest
+        others = con.execute("SELECT COUNT(*) FROM signup_otps WHERE lower(email)<>lower(?)",
+                             (row["email"],)).fetchone()[0]
+        if others >= MAX_PENDING_SIGNUPS:
             raise ValueError("Sign-ups are busy right now. Please try again later.")
-        cols = ",".join(SIGNUP_FIELDS)
-        marks = ",".join("?" * len(SIGNUP_FIELDS))
-        con.execute(f"INSERT INTO signup_requests({cols},password_hash) VALUES({marks},?)",
-                    tuple(row[k] for k in SIGNUP_FIELDS)
-                    + (generate_password_hash(password, method="pbkdf2:sha256"),))
+        con.execute(
+            "INSERT OR REPLACE INTO signup_otps"
+            "(email,name,phone,dob,address,city,pan,aadhaar,password_hash,otp_hash,expires_at,attempts)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,0)",
+            (row["email"], row["name"], row["phone"], row["dob"], row["address"], row["city"],
+             row["pan"], row["aadhaar"],
+             generate_password_hash(password, method="pbkdf2:sha256"),
+             generate_password_hash(code, method="pbkdf2:sha256"),
+             time.time() + OTP_TTL_SECONDS))
+    return code
+
+
+def resend_code(email):
+    """A new code and a fresh ten-minute window for an email still waiting to verify."""
+    code = _new_code()
+    with closing(_connect()) as con, con:
+        n = con.execute("UPDATE signup_otps SET otp_hash=?, expires_at=?, attempts=0 "
+                        "WHERE lower(email)=lower(?)",
+                        (generate_password_hash(code, method="pbkdf2:sha256"),
+                         time.time() + OTP_TTL_SECONDS, email)).rowcount
+    if not n:
+        raise ValueError("Start the sign-up again \u2014 there is nothing to verify for that email.")
+    return code
+
+
+def verify_email(email, code):
+    """Check a code and, if it matches, move the held sign-up into the admin queue.
+    Wrong or expired codes raise ValueError with a message for the person."""
+    with closing(_connect()) as con, con:
+        r = con.execute("SELECT * FROM signup_otps WHERE lower(email)=lower(?)", (email,)).fetchone()
+        if not r:
+            raise ValueError("Start the sign-up again \u2014 there is nothing to verify for that email.")
+        if time.time() > r["expires_at"]:
+            con.execute("DELETE FROM signup_otps WHERE email=?", (r["email"],))
+            raise ValueError("That code has expired. Ask for a new one.")
+        if r["attempts"] >= MAX_OTP_ATTEMPTS:
+            con.execute("DELETE FROM signup_otps WHERE email=?", (r["email"],))
+            raise ValueError("Too many wrong tries. Start the sign-up again.")
+        if not check_password_hash(r["otp_hash"], str(code or "")):
+            left = MAX_OTP_ATTEMPTS - (r["attempts"] + 1)
+            con.execute("UPDATE signup_otps SET attempts=attempts+1 WHERE email=?", (r["email"],))
+            if left <= 0:
+                con.execute("DELETE FROM signup_otps WHERE email=?", (r["email"],))
+                raise ValueError("Too many wrong tries. Start the sign-up again.")
+            raise ValueError(f"That code is not right. {left} tr{'y' if left==1 else 'ies'} left.")
+        details = {k: r[k] for k in SIGNUP_FIELDS}
+        _insert_pending(con, details, r["password_hash"])
+        con.execute("DELETE FROM signup_otps WHERE email=?", (r["email"],))
+    return True
 
 
 def pending_signups():

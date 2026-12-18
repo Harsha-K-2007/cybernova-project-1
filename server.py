@@ -14,6 +14,23 @@ customer_id stored in their session.
 import os
 import re
 import secrets
+
+def _load_dotenv(path=".env"):
+    """Tiny .env reader so the Brevo key can live in a gitignored file. No dependency needed.
+    Values already in the real environment win, so a shell export still overrides the file."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, val = line.split("=", 1)
+                os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
+    except FileNotFoundError:
+        pass
+
+
+_load_dotenv()
 from datetime import date, datetime
 from pathlib import Path
 
@@ -38,6 +55,7 @@ def _persistent_secret(env_name, filename):
 os.environ["MASKING_SECRET_KEY"] = _persistent_secret("MASKING_SECRET_KEY", ".masking_key")
 
 import accounts  # noqa: E402
+import mailer  # noqa: E402
 import audit  # noqa: E402
 import db  # noqa: E402
 import leakguard  # noqa: E402
@@ -255,11 +273,15 @@ def _customer_details(b, mine=False):
         raise ValueError(f"{you.capitalize()} must be at least 18.")
     address = _clean(b, "address", None, "Enter the address.", 120)
     city = _clean(b, "city", r"[A-Za-z .'-]{2,40}", "Enter the city.")
-    pan = _clean(b, "pan", r"[A-Za-z]{5}\d{4}[A-Za-z]", "PAN looks like ABCPK1234F.").upper()
-    digits = re.sub(r"[ -]", "", str(b.get("aadhaar", "")))
-    if not re.fullmatch(r"[2-9]\d{11}", digits) or not seed.verhoeff_valid(digits):
-        raise ValueError("Aadhaar must be 12 digits with a valid check digit.")
-    aadhaar = f"{digits[:4]} {digits[4:8]} {digits[8:]}"
+    # PAN and Aadhaar are not format-checked — any non-empty value is accepted. A clean 12-digit
+    # Aadhaar is still grouped for display; anything else is stored exactly as entered.
+    pan = _clean(b, "pan", None, "Enter a PAN.", 20).upper()
+    aadhaar = str(b.get("aadhaar", "")).strip()
+    if not aadhaar:
+        raise ValueError("Enter an Aadhaar number.")
+    _digits = re.sub(r"[ -]", "", aadhaar)
+    if re.fullmatch(r"\d{12}", _digits):
+        aadhaar = f"{_digits[:4]} {_digits[4:8]} {_digits[8:]}"
     _, taken = db.run_query("SELECT COUNT(*) FROM customers WHERE pan = ? OR aadhaar = ?",
                             (pan, aadhaar))
     if taken[0][0]:
@@ -281,10 +303,49 @@ def signup():
         password = str(b.get("password", ""))
         if not 8 <= len(password) <= 128:
             raise ValueError("Password must be 8 to 128 characters.")
-        accounts.add_signup(details, password)
+        code = accounts.start_email_verification(details, password)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    try:
+        how = mailer.send_otp(details["email"], details["name"], code)
+    except RuntimeError as e:
+        return jsonify(error=str(e)), 502
+    # In demo mode (no key set) there is no inbox, so the code is handed back for the page to show.
+    return jsonify(ok=True, email=details["email"], demo=(how == "demo"),
+                   demo_code=code if how == "demo" else None)
+
+
+@app.post("/api/signup/verify")
+def signup_verify():
+    """Second step: the code the person received. Only here does the sign-up reach the admin
+    queue, so an unverified email can never create a request, let alone a login."""
+    if not request.is_json:
+        return jsonify(error="JSON required."), 415
+    b = request.get_json(silent=True) or {}
+    email = str(b.get("email", "")).strip()
+    code = re.sub(r"\s", "", str(b.get("code", "")))
+    try:
+        accounts.verify_email(email, code)
     except ValueError as e:
         return jsonify(error=str(e)), 400
     return jsonify(ok=True)
+
+
+@app.post("/api/signup/resend")
+def signup_resend():
+    """Send a fresh code to an email still waiting to verify."""
+    if not request.is_json:
+        return jsonify(error="JSON required."), 415
+    b = request.get_json(silent=True) or {}
+    email = str(b.get("email", "")).strip()
+    try:
+        code = accounts.resend_code(email)
+        how = mailer.send_otp(email, email.split("@")[0], code)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except RuntimeError as e:
+        return jsonify(error=str(e)), 502
+    return jsonify(ok=True, demo=(how == "demo"), demo_code=code if how == "demo" else None)
 
 
 @app.post("/api/logout")
